@@ -11,8 +11,7 @@ import { FaixaVerComo } from "@/components/VerComo";
 const MENU: { href: string; nome: string; perfis: Perfil[] }[] = [
   { href: "/", nome: "Estoque", perfis: ["admin", "operador", "consulta", "agendamento"] },
   { href: "/movimentar", nome: "Registrar", perfis: ["admin", "operador"] },
-  { href: "/transferencias", nome: "Transferências", perfis: ["admin", "operador", "tecnico", "consulta", "agendamento"] },
-  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "consulta", "agendamento"] }, // o técnico só usa Transferências
+  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "consulta", "agendamento"] },
   { href: "/dedicados", nome: "Dedicados", perfis: ["admin", "operador", "consulta", "agendamento"] },
   { href: "/historico", nome: "Histórico", perfis: ["admin", "operador", "consulta", "agendamento"] },
   { href: "/chips", nome: "Chips", perfis: ["admin", "operador"] },
@@ -55,6 +54,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ? `Vendo como ${PERFIS[usuario.perfil]}${visao.tecnico_nome ? ` - ${visao.tecnico_nome}` : visao.local_nome ? ` - ${visao.local_nome}` : ""}`
     : null;
   const quem = `${usuario.nome} · ${PERFIS[usuario.perfil]}`;
+  // O técnico não tem telas no sistema (as transferências saíram); no "Ver como", a faixa deixa o admin voltar.
+  if ((usuario.perfil as string) === "tecnico") {
+    return (
+      <div>
+        {faixa && <FaixaVerComo texto={faixa} />}
+        <main className="mx-auto mt-24 max-w-md px-4 text-center">
+          <h1 className="mb-2 text-lg font-semibold">Estoque Gauss</h1>
+          <p className="mb-4 text-sm text-slate-600">Seu perfil não tem telas no sistema. Fale com o administrador.</p>
+          <SairBotao />
+        </main>
+      </div>
+    );
+  }
   return (
     <div>
       {faixa && <FaixaVerComo texto={faixa} />}

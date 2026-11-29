@@ -4,14 +4,15 @@ import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { PERFIS, type Local, type Perfil, type Usuario } from "@/lib/types";
 
-export function UsuarioLinha({ u, locais, meusLocais }: { u: Usuario; locais: Local[]; meusLocais: number[] }) {
+export function UsuarioLinha({ u, locais, meusLocais, mostrarEstoque = true }: { u: Usuario; locais: Local[]; meusLocais: number[]; mostrarEstoque?: boolean }) {
   const router = useRouter();
   const [erro, setErro] = useState("");
   const sb = supabaseBrowser();
   const carro = locais.find((l) => l.tecnico?.usuario_id === u.id);
 
   async function rodar(p: PromiseLike<{ error: { message: string } | null }>) {
-    const { error } = await p;
+    let error: { message: string } | null;
+    try { ({ error } = await p); } catch { error = { message: "Sem conexão com o servidor. Tente de novo." }; }
     setErro(error?.message ?? "");
     if (!error) router.refresh();
   }
@@ -28,8 +29,9 @@ export function UsuarioLinha({ u, locais, meusLocais }: { u: Usuario; locais: Lo
         <label className="flex items-center gap-1 text-sm">
           <input type="checkbox" checked={u.ativo} onChange={(e) => rodar(sb.from("usuario").update({ ativo: e.target.checked }).eq("id", u.id))} /> Ativo
         </label>
+        {!mostrarEstoque && erro && <div className="text-xs text-marca-700">{erro}</div>}
       </td>
-      <td className="td">
+      {mostrarEstoque && <td className="td">
         {u.perfil === "operador" && locais.filter((l) => l.tipo === "estoque").map((l) => (
           <label key={l.id} className="mr-3 inline-flex items-center gap-1 text-sm">
             <input type="checkbox" checked={meusLocais.includes(l.id)} onChange={(e) =>
@@ -52,7 +54,7 @@ export function UsuarioLinha({ u, locais, meusLocais }: { u: Usuario; locais: Lo
         )}
         {u.perfil === "tecnico" && <a className="text-sm underline" href="/cadastros">{carro ? `Estoque: ${carro.nome}` : "Ligue este login a um técnico em Cadastros"}</a>}
         {erro && <div className="text-xs text-marca-700">{erro}</div>}
-      </td>
+      </td>}
     </tr>
   );
 }

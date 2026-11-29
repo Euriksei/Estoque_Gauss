@@ -1,3 +1,5 @@
+import { Ajuda } from "@/components/Ajuda";
+import { AJUDA } from "@/components/AjudaTextos";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getCatalogo, getLocais, getTecnicos, getUsuario } from "@/lib/dados";
@@ -7,8 +9,8 @@ export const dynamic = "force-dynamic";
 
 export default async function Movimentar() {
   const usuario = (await getUsuario())!;
-  // O técnico só usa Transferências e Solicitações.
-  if ((usuario.perfil as string) === "tecnico") redirect("/transferencias");
+  // O técnico não tem telas (o layout mostra o aviso).
+  if ((usuario.perfil as string) === "tecnico") redirect("/");
   if (usuario.perfil === "consulta" || usuario.perfil === "agendamento") return <p className="text-sm">Seu perfil não registra movimentações.</p>;
   const sb = supabaseServer();
   const [{ operaveis }, cat, tecnicos, { data: saldoBruto }] = await Promise.all([getLocais(usuario), getCatalogo(), getTecnicos(), sb.from("saldo").select("*")]);
@@ -21,7 +23,7 @@ export default async function Movimentar() {
     : ["SAIDA_CLIENTE", "ENVIO_TECNICO", "ENTRADA_COMPRA", "DEVOLUCAO_CLIENTE", "CONSUMO_INTERNO", "DESCARTE", "AJUSTE"];
   return (
     <div className="space-y-3">
-      <h1 className="text-xl font-bold text-marinho-900">{usuario.perfil === "tecnico" ? "Dar baixa no cliente" : "Registrar entrada ou saída"}</h1>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">{usuario.perfil === "tecnico" ? "Dar baixa no cliente" : "Registrar entrada ou saída"} <Ajuda titulo="Registrar">{AJUDA.registrar}</Ajuda></h1>
       {operaveis.length === 0
         ? <p className="text-sm">Você ainda não tem um estoque liberado. Fale com um administrador.</p>
         : <MovimentarForm tipos={tipos} locais={operaveis} produtos={cat.produtos} unidades={cat.unidades} associados={cat.associados} saldo={saldo}

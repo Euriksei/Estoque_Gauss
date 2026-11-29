@@ -1,7 +1,10 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getLocais, getUsuario } from "@/lib/dados";
 import { Acao } from "@/components/Acao";
+import { FiltrosHistorico } from "@/components/FiltrosHistorico";
+import { TrajetoBotao } from "@/components/Trajeto";
 import { nomeModo, STATUS, TIPOS, VINCULOS, nomeItem, nomeUnidade, type Vinculo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -9,55 +12,200 @@ export const dynamic = "force-dynamic";
 type Mov = {
   id: number; tipo: string; status: string; data: string; chamado_url: string | null; observacao: string | null; numero_nf: string | null;
   modo_envio: string | null; codigo_rastreio: string | null; tecnico: { nome: string; vinculo: Vinculo } | null;
-  local_origem_id: number | null; local_destino_id: number | null;
+  local_origem_id: number | null; local_destino_id: number | null; criado_em: string;
   unidade: { nome: string; cliente: { nome: string } | null } | null; criador: { nome: string } | null;
   movimentacao_item: { quantidade: number; condicao: string; produto: { nome: string; usa_chip: boolean } | null }[];
 };
+type Sol = { id: number; movimentacao_id: number; chamado_url: string | null; responsavel_nome: string | null; finalizado_por_nome: string | null; cancelado_por_nome: string | null };
+type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; pagina?: string };
 
-export default async function Historico() {
+const POR_PAGINA = 50;
+// Selo por tipo de movimento.
+const SELO: Record<string, string> = {
+  ENTRADA_COMPRA: "bg-emerald-100 text-emerald-900", SAIDA_CLIENTE: "bg-sky-100 text-sky-900", TRANSFERENCIA: "bg-indigo-100 text-indigo-900",
+  DEVOLUCAO_CLIENTE: "bg-teal-100 text-teal-900", DESCARTE: "bg-red-100 text-red-800", AJUSTE: "bg-amber-100 text-amber-900",
+  CONSUMO_INTERNO: "bg-slate-200 text-slate-800", TROCA_CHIP: "bg-violet-100 text-violet-900",
+};
+const TZ = "America/Sao_Paulo";
+const diaSP = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: TZ }); // YYYY-MM-DD
+const hora = (d: string) => new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: TZ });
+const hw = (url: string) => url.match(/HW-\d+/i)?.[0].toUpperCase() ?? "abrir chamado";
+const somaDias = (dia: string, n: number) => { const d = new Date(`${dia}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+// Período em dias de São Paulo (YYYY-MM-DD, inclusivo). Padrão: últimos 7 dias.
+function periodoDe(b: Busca) {
+  const hoje = diaSP(new Date());
+  const p = b.periodo ?? "7d";
+  if (p === "hoje") return { p, de: hoje, ate: hoje };
+  if (p === "30d") return { p, de: somaDias(hoje, -29), ate: hoje };
+  if (p === "mes") return { p, de: `${hoje.slice(0, 8)}01`, ate: hoje };
+  if (p === "custom") return { p, de: b.de || somaDias(hoje, -6), ate: b.ate || hoje };
+  return { p: "7d", de: somaDias(hoje, -6), ate: hoje };
+}
+// Meia-noite de São Paulo (UTC-3, sem horário de verão) em ISO, para filtrar criado_em.
+const inicioSP = (dia: string) => `${dia}T00:00:00-03:00`;
+
+function tituloDia(dia: string) {
+  const hoje = diaSP(new Date());
+  if (dia === hoje) return "Hoje";
+  if (dia === somaDias(hoje, -1)) return "Ontem";
+  const d = new Date(`${dia}T12:00:00-03:00`);
+  return `${d.toLocaleDateString("pt-BR", { weekday: "short", timeZone: TZ }).replace(".", "")}, ${dia.split("-").reverse().join("/")}`;
+}
+
+export default async function Historico({ searchParams }: { searchParams: Busca }) {
   const usuario = (await getUsuario())!;
-  // O técnico só usa Transferências e Solicitações.
-  if ((usuario.perfil as string) === "tecnico") redirect("/transferencias");
+  // O técnico não tem telas (o layout mostra o aviso).
+  if ((usuario.perfil as string) === "tecnico") redirect("/");
   const sb = supabaseServer();
-  const [{ todos }, { data }] = await Promise.all([
+  const { p, de, ate } = periodoDe(searchParams);
+  const q = (searchParams.q ?? "").trim();
+  const pagina = Math.max(1, Number(searchParams.pagina) || 1);
+
+  // Busca (item, cliente, HW do chamado ou nº da solicitação): resolve em ids e filtra no servidor.
+  const filtros: string[] = [];
+  if (q) {
+    const like = `%${q.replace(/[%,()]/g, " ")}%`;
+    const num = /^#?\d+$/.test(q) ? Number(q.replace("#", "")) : null;
+    const [prods, clientes, unids, sols] = await Promise.all([
+      sb.from("produto").select("id").ilike("nome", like).limit(200),
+      sb.from("cliente").select("id").ilike("nome", like).limit(200),
+      sb.from("unidade_cliente").select("id").ilike("nome", like).limit(200),
+      num != null
+        ? sb.from("solicitacao_acoes").select("movimentacao_id").eq("id", num)
+        : sb.from("solicitacao_acoes").select("movimentacao_id").ilike("chamado_url", like).limit(200),
+    ]);
+    const prodIds = (prods.data ?? []).map((x) => x.id);
+    const cliIds = (clientes.data ?? []).map((x) => x.id);
+    const { data: unCli } = cliIds.length ? await sb.from("unidade_cliente").select("id").in("cliente_id", cliIds) : { data: [] };
+    const unIds = [...new Set([...(unids.data ?? []), ...(unCli ?? [])].map((x) => x.id))];
+    const { data: movItens } = prodIds.length ? await sb.from("movimentacao_item").select("movimentacao_id").in("produto_id", prodIds).limit(1000) : { data: [] };
+    const movIds = [...new Set([...(movItens ?? []).map((x) => x.movimentacao_id), ...((sols.data ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id).filter((x): x is number => x != null)])];
+    filtros.push(`chamado_url.ilike.${like}`);
+    if (unIds.length) filtros.push(`unidade_id.in.(${unIds.join(",")})`);
+    if (movIds.length) filtros.push(`id.in.(${movIds.join(",")})`);
+    if (num != null) filtros.push(`id.eq.${num}`);
+  }
+
+  let consulta = sb.from("movimentacao")
+    .select("id,tipo,status,data,criado_em,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))", { count: "exact" })
+    .gte("criado_em", inicioSP(de)).lt("criado_em", inicioSP(somaDias(ate, 1)));
+  if (searchParams.tipo) consulta = consulta.eq("tipo", searchParams.tipo);
+  if (searchParams.usuario) consulta = consulta.eq("criado_por", searchParams.usuario);
+  if (filtros.length) consulta = consulta.or(filtros.join(","));
+  const [{ todos }, { data, count, error }, us] = await Promise.all([
     getLocais(usuario),
-    sb.from("movimentacao")
-      .select("id,tipo,status,data,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))")
-      .neq("tipo", "TRANSFERENCIA").order("id", { ascending: false }).limit(150),
+    consulta.order("criado_em", { ascending: false }).order("id", { ascending: false }).range(0, pagina * POR_PAGINA - 1),
+    sb.from("usuario").select("id,nome").eq("ativo", true).neq("perfil", "tecnico").order("nome"),
   ]);
   const movs = (data ?? []) as unknown as Mov[];
+  const total = count ?? movs.length;
+
+  // Movimentos que vieram de uma solicitação: número, chamado, responsável e quem finalizou (pela view).
+  const ids = movs.map((m) => m.id);
+  const { data: sols } = ids.length
+    ? await sb.from("solicitacao_acoes").select("id,movimentacao_id,chamado_url,responsavel_nome,finalizado_por_nome,cancelado_por_nome").in("movimentacao_id", ids)
+    : { data: [] };
+  const daMov = new Map(((sols ?? []) as Sol[]).map((s) => [s.movimentacao_id, s]));
   const nome = new Map(todos.map((l) => [l.id, l.nome]));
+  const tecnicoLocal = new Set(todos.filter((l) => l.tipo === "tecnico").map((l) => l.id)); // envio para o carro do técnico
+  const nomeUn = (m: Mov) => m.unidade ? nomeUnidade({ id: 0, cliente_id: 0, nome: m.unidade.nome, cliente: m.unidade.cliente }) : null;
+  const rota = (m: Mov) => {
+    const de = m.local_origem_id ? nome.get(m.local_origem_id) : m.tipo === "DEVOLUCAO_CLIENTE" ? nomeUn(m) : null;
+    const para = m.local_destino_id ? nome.get(m.local_destino_id) : m.tipo === "SAIDA_CLIENTE" ? nomeUn(m) : null;
+    return [de, para].filter(Boolean).join(" → ") || "-";
+  };
+  const rotuloTipo = (m: Mov) => (m.tipo === "TRANSFERENCIA" && tecnicoLocal.has(m.local_destino_id ?? 0) ? "Envio técnico" : TIPOS[m.tipo] ?? m.tipo);
+
+  // Agrupa por dia (São Paulo).
+  const dias: { dia: string; movs: Mov[] }[] = [];
+  for (const m of movs) {
+    const dia = diaSP(new Date(m.criado_em));
+    const g = dias[dias.length - 1];
+    if (g?.dia === dia) g.movs.push(m); else dias.push({ dia, movs: [m] });
+  }
+  const url = (extra: Record<string, string>) => `?${new URLSearchParams({ ...Object.fromEntries(Object.entries(searchParams).filter(([, v]) => v)), ...extra }).toString()}`;
+  const tiposFiltro = Object.entries(TIPOS).filter(([k]) => k !== "ENVIO_TECNICO") as [string, string][];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <h1 className="text-xl font-bold text-marinho-900">Histórico de movimentações</h1>
-      <p className="text-sm text-slate-600">As transferências ficam na aba Transferências.</p>
-      <div className="card overflow-x-auto p-0">
-        <table className="w-full">
-          <thead className="border-b border-slate-200"><tr><th className="th">Data</th><th className="th">Tipo</th><th className="th">Local</th><th className="th">Itens</th><th className="th">Detalhes</th><th className="th"></th></tr></thead>
-          <tbody className="divide-y divide-slate-100 align-top">
-            {movs.map((m) => (
-              <tr key={m.id} className={m.status === "cancelado" ? "text-slate-400 line-through" : ""}>
-                <td className="td whitespace-nowrap">{m.data}</td>
-                <td className="td">{TIPOS[m.tipo]}{m.status === "cancelado" && " (estornada)"}</td>
-                <td className="td">{nome.get((m.local_origem_id ?? m.local_destino_id)!) ?? "-"}</td>
-                <td className="td">{m.movimentacao_item.map((i, k) => <div key={k}>{i.quantidade}× {nomeItem(i.produto?.nome, i.produto?.usa_chip, i.condicao)}</div>)}</td>
-                <td className="td text-xs text-slate-600">
-                  {m.unidade && <div>{nomeUnidade({ id: 0, cliente_id: 0, nome: m.unidade.nome, cliente: m.unidade.cliente })}</div>}
-                  {m.numero_nf && <div>NF {m.numero_nf}</div>}
-                  {m.modo_envio && <div>Envio: {nomeModo(m.modo_envio)}{m.tecnico && ` · ${m.tecnico.nome} (${VINCULOS[m.tecnico.vinculo]})`}{m.codigo_rastreio && ` · rastreio ${m.codigo_rastreio}`}</div>}
-                  {m.chamado_url && <a className="underline" href={m.chamado_url} target="_blank" rel="noreferrer">chamado</a>}
-                  {m.observacao && <div>{m.observacao}</div>}
-                  <div>por {m.criador?.nome ?? "-"}</div>
-                </td>
-                <td className="td">{usuario.perfil === "admin" && m.status === "registrado" && <Acao fn="estornar_movimentacao" args={{ p_id: m.id }} texto="Estornar" secundario pedirMotivo confirmar="Estornar esta movimentação?" />}</td>
-              </tr>
-            ))}
-            {movs.length === 0 && <tr><td className="td text-slate-500" colSpan={6}>Nada registrado ainda.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-slate-500">{STATUS.registrado}: a movimentação já alterou o saldo. Estornadas ficam riscadas e não contam mais no saldo.</p>
+      <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""}
+        tipos={tiposFiltro} usuarios={(us.data ?? []) as { id: string; nome: string }[]} />
+      <p className="text-sm text-slate-600">
+        <strong>{total}</strong> {total === 1 ? "movimentação" : "movimentações"} de {de.split("-").reverse().join("/")} a {ate.split("-").reverse().join("/")}
+        {total > movs.length && ` · mostrando ${movs.length}`}
+      </p>
+      {error && <p className="text-sm text-marca-700">{error.message}</p>}
+
+      {dias.map(({ dia, movs: doDia }) => (
+        <section key={dia}>
+          <h2 className="sticky top-0 z-20 -mx-4 bg-slate-50/95 px-4 py-1.5 text-sm font-semibold text-marinho-900 backdrop-blur">{tituloDia(dia)} <span className="font-normal text-slate-500">· {doDia.length}</span></h2>
+          <ul className="space-y-2">
+            {doDia.map((m) => {
+              const s = daMov.get(m.id);
+              const estornada = m.status === "cancelado";
+              const chamado = s?.chamado_url ?? m.chamado_url;
+              const qtd = m.movimentacao_item.reduce((t, i) => t + i.quantidade, 0);
+              const difere = s?.finalizado_por_nome && s.responsavel_nome && s.finalizado_por_nome !== s.responsavel_nome;
+              return (
+                <li key={m.id} className={`card text-sm ${estornada ? "opacity-60" : ""}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${SELO[m.tipo] ?? "bg-slate-100"}`}>{rotuloTipo(m)}</span>
+                      <strong className={estornada ? "line-through" : ""}>{rota(m)}</strong>
+                      {estornada && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs">estornada</span>}
+                      {m.tipo === "TRANSFERENCIA" && m.status === "em_transito" && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs">{STATUS.em_transito}</span>}
+                    </div>
+                    <span className="text-xs text-slate-500">{hora(m.criado_em)} · por {m.criador?.nome ?? "-"}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                    {s && <span>Solicitação <strong>#{s.id}</strong></span>}
+                    {chamado && <a className="text-marinho-700 underline" href={chamado} target="_blank" rel="noreferrer">{hw(chamado)}</a>}
+                    {s && <span>Responsável <strong>{s.responsavel_nome ?? "-"}</strong></span>}
+                    {s?.finalizado_por_nome && (
+                      <span className={difere ? "text-amber-700" : ""}>
+                        {difere ? `⚠ Finalizado por ${s.finalizado_por_nome} (responsável: ${s.responsavel_nome})` : <>Finalizado por <strong>{s.finalizado_por_nome}</strong></>}
+                      </span>
+                    )}
+                    {s?.cancelado_por_nome && <span>Cancelado por <strong>{s.cancelado_por_nome}</strong></span>}
+                    {m.data !== diaSP(new Date(m.criado_em)) && <span>data do movimento {m.data.split("-").reverse().join("/")}</span>}
+                    {m.numero_nf && <span>NF {m.numero_nf}</span>}
+                    {m.modo_envio && <span>Envio: {nomeModo(m.modo_envio)}{m.tecnico && ` · ${m.tecnico.nome} (${VINCULOS[m.tecnico.vinculo]})`}{m.codigo_rastreio && ` · rastreio ${m.codigo_rastreio}`}</span>}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
+                    <details>
+                      <summary className="cursor-pointer text-xs text-marinho-700 underline">Ver itens ({m.movimentacao_item.length} {m.movimentacao_item.length === 1 ? "item" : "itens"} · {qtd} un.)</summary>
+                      <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-100">
+                        {m.movimentacao_item.map((i, k) => (
+                          <li key={k} className="flex items-center gap-2 px-2 py-1">
+                            <span className="min-w-12 rounded-full bg-slate-100 px-2 py-0.5 text-center text-xs font-semibold">{i.quantidade}×</span>
+                            {nomeItem(i.produto?.nome, i.produto?.usa_chip, i.condicao)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                    <TrajetoBotao solicitacaoId={s?.id} movimentacaoId={m.id} cliente={nomeUn(m)} />
+                  </div>
+                  {m.observacao && <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-slate-700"><span className="mr-1 text-xs font-semibold text-slate-500">Obs.</span>{m.observacao}</p>}
+                  {usuario.perfil === "admin" && m.status === "registrado" && (
+                    <div className="mt-2 flex justify-end border-t border-slate-100 pt-2">
+                      <Acao fn="estornar_movimentacao" args={{ p_id: m.id }} texto="Estornar" secundario pedirMotivo confirmar="Estornar esta movimentação?" />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {movs.length === 0 && !error && <p className="text-sm text-slate-500">Nada encontrado neste período.</p>}
+      {total > movs.length && (
+        <div className="flex justify-center">
+          <Link scroll={false} className="btn-sec" href={url({ pagina: String(pagina + 1) })}>Carregar mais ({total - movs.length} restantes)</Link>
+        </div>
+      )}
+      <p className="text-xs text-slate-500">{STATUS.registrado}: a movimentação já alterou o saldo. Estornadas ficam apagadas e não contam mais no saldo.</p>
     </div>
   );
 }

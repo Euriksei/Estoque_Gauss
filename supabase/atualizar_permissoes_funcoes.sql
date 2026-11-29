@@ -27,10 +27,13 @@ declare
     -- chamadas pelo app
     'public.registrar_movimentacao(jsonb)', 'public.confirmar_recebimento(bigint)',
     'public.cancelar_transferencia(bigint,text)', 'public.estornar_movimentacao(bigint,text)',
-    'public.criar_pedido_transferencia(jsonb)', 'public.criar_solicitacao(jsonb)', 'public.aceitar_solicitacao(bigint)',
+    'public.criar_solicitacao(jsonb)', 'public.aceitar_solicitacao(bigint)',
     'public.atender_solicitacao(bigint,jsonb)', 'public.cancelar_solicitacao(bigint)', 'public.trocar_chip(jsonb)',
-    'public.registrar_transferencia(jsonb)', 'public.trocar_chips_entre(jsonb)', 'public.excluir_item(integer)',
-    'public.excluir_cliente(integer)', 'public.excluir_unidade(integer)'];
+    'public.trocar_chips_entre(jsonb)', 'public.excluir_item(integer)',
+    'public.excluir_cliente(integer)', 'public.excluir_unidade(integer)',
+    'public.calcular_sla(integer)', 'public.fn_somar_dias_uteis(date, integer)',
+    'public.fn_itens_faltando(public.solicitacao)', 'public.fn_nome_usuario(uuid)', 'public.definir_responsavel(bigint,uuid)',
+    'public.fn_trocas_responsavel(bigint)', 'public.fn_rotulo_tipo_solicitacao(text)', 'public.fn_rotulo_movimento(text,boolean)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

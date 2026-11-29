@@ -46,7 +46,6 @@ export function DedicadoAcoes({ unidadeId, localId, itens, destinos, tecnicos, e
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
-        {podeTransferir && <button type="button" className="btn-sec" onClick={() => setAberto(aberto === "transferir" ? "" : "transferir")}>Transferir tudo</button>}
         <button type="button" className="btn-sec" onClick={() => setAberto(aberto === "cliente" ? "" : "cliente")}>Enviar tudo ao cliente</button>
       </div>
       {aberto && (

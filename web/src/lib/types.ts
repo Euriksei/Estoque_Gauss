@@ -13,7 +13,7 @@ export type Local = {
   id: number; nome: string; tipo: "estoque" | "tecnico"; tecnico_id: number | null; base_id: number | null;
   tecnico?: { nome: string; vinculo: Vinculo; usuario_id: string | null } | null;
 };
-export type Produto = { id: number; nome: string; categoria_id: number | null; fabricante: string | null; estoque_minimo: number; usa_chip?: boolean; chip_tipo?: string | null; chip_rede?: string | null; ativo?: boolean; categoria?: { nome: string } | null };
+export type Produto = { id: number; nome: string; categoria_id: number | null; fabricante: string | null; estoque_minimo: number; usa_chip?: boolean; chip_tipo?: string | null; chip_rede?: string | null; ativo?: boolean; kit_escolha_obrigatoria?: boolean; categoria?: { nome: string } | null };
 export type Unidade = { id: number; nome: string; cliente_id: number; ativo?: boolean; cliente?: { nome: string; ativo?: boolean } | null };
 export const nomeUnidade = (u: Unidade) => `${u.cliente?.nome ?? ""} - ${u.nome}`;
 // Kit do item (item_associado): opcional vem desmarcado; mesmo grupo = escolha de um só (ex.: Case).
@@ -28,6 +28,7 @@ export type ItemForm = {
   reservar_para_unidade_id?: number | "";
   sentido?: "mais" | "menos"; // só no ajuste de inventário
   chip?: string; // chip do módulo: novo (sem chip), claro, vivo ou arqia
+  kitObrigatorio?: boolean; // tablet: sem "Kit completo", escolha obrigatória em cada grupo
   kitAberto?: boolean; // "Kit completo" desmarcado: o usuário escolhe periférico a periférico
   kit?: Record<string, { on?: boolean }>; // ajustes do kit por periférico (chave: id, ou "case>plug")
   kitGrupo?: Record<string, number>; // grupo do kit -> item escolhido (0 = nenhum)
@@ -66,21 +67,29 @@ export const TIPOS_PEDIDO: Record<string, string> = {
   enviar_dedicado: "Enviar dedicado",
   retirar_dedicado: "Retirar dedicado",
   legado: "Pedido antigo",
+  envio_dispositivo: "Envio de dispositivo",
+  separacao_retirada: "Separação para retirada",
 };
 // solicitacao_acoes.situacao (em_transito/recebido seguem a transferência gerada).
 export const SITUACOES: Record<string, string> = {
-  aberta: "Pendente", em_producao: "Em produção", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
+  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
 };
 export type Pedido = {
   id: number; tipo: string; status: string; origem_id: number | null; destino_id: number | null; unidade_id: number | null;
   chamado_url: string | null; observacao: string | null; finalidade?: string | null; prazo_producao: string | null; movimentacao_id: number | null; criado_em: string;
   criador: { nome: string } | null;
+  prazo?: string | null; sla_dias?: number | null; sla_data?: string | null; endereco_indefinido?: boolean | null;
+  envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
+  envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
   solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; produto: { nome: string; usa_chip: boolean } | null }[];
   solicitacao_dedicado: { unidade_id: number }[];
 };
-export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean; pode_atender: boolean; pode_cancelar: boolean };
+// Item que falta no estoque livre da origem (solicitação em compra).
+export type ItemFaltando = { produto_id: number; nome: string; condicao: string | null; pedido: number; livre: number; falta: number };
+export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean; pode_atender: boolean; pode_cancelar: boolean; em_compra?: boolean; itens_faltando?: ItemFaltando[]; responsavel_id?: string | null; responsavel_nome?: string | null;
+  finalizado_por_nome?: string | null; finalizado_em?: string | null; cancelado_por_nome?: string | null; cancelado_em?: string | null; movimentacao_id?: number | null; chamado_url?: string | null; codigo_rastreio?: string | null };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em, criador:usuario(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",
@@ -93,14 +102,18 @@ export const PERFIS: Record<Perfil, string> = {
 export const VINCULOS: Record<Vinculo, string> = { pj: "PJ", clt: "CLT" };
 
 export const MODOS: Record<string, string> = {
-  tecnico: "Técnico",
-  correios: "Correios", // Sedex virou Correios (o banco migrou os registros antigos)
-  retirada: "Retirada",
-  transportadora: "Transportadora",
+  correios: "Correios",
+  tecnico: "Retirada pelo técnico",
 };
+// Modos antigos: o banco não aceita mais em movimento novo, mas o Histórico continua mostrando.
+const MODOS_ANTIGOS: Record<string, string> = { retirada: "Retirada", transportadora: "Transportadora", sedex: "Sedex" };
 // Modos de envio que têm código de rastreio.
-export const MODOS_COM_RASTREIO = ["correios", "transportadora"];
+export const MODOS_COM_RASTREIO = ["correios"];
 // Nome do meio de envio para leitura (registro antigo "sedex" aparece como Correios).
-export const nomeModo = (m: string) => MODOS[m === "sedex" ? "correios" : m] ?? m;
+export const nomeModo = (m: string) => MODOS[m] ?? MODOS_ANTIGOS[m] ?? m;
 // Hoje (AAAA-MM-DD) no fuso de São Paulo: valor padrão e limite (max) dos campos de data, que não aceitam data futura.
 export const hojeSP = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+// Usuários: estoque do usuário (estoques do operador, estoque do agendamento, carro do técnico) escondido por enquanto.
+// Para voltar a mostrar a coluna e a edição, troque para true.
+export const MOSTRAR_ESTOQUE_USUARIO = false;

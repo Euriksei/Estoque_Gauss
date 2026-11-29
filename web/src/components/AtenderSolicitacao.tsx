@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabaseBrowser } from "@/lib/supabase/client";
+import { rpcSeguro } from "@/lib/supabase/client";
 import { CHIPS, MODOS, MODOS_COM_RASTREIO, VINCULOS, hojeSP, type Tecnico } from "@/lib/types";
 
 // Atender um pedido (atender_solicitacao). O que se pede depende do tipo:
@@ -9,13 +9,16 @@ import { CHIPS, MODOS, MODOS_COM_RASTREIO, VINCULOS, hojeSP, type Tecnico } from
 //  - "cliente": enviar ao cliente (data, meio, técnico, rastreio) -> saída para cliente na hora;
 //  - "chegada": retirar dedicado chegou (data) -> devolução de cliente já dedicada.
 // Módulos do pedido sem chip definido pedem o chip (chave = solicitacao_item.id).
-export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [] }: {
-  id: number; tipo: "transferencia" | "cliente" | "chegada"; modulos: { id: number; nome: string }[]; tecnicos?: Tecnico[];
+// Envio de dispositivo: encerra com o código de rastreio (obrigatório) e, se o endereço ficou "a definir", pede o endereço.
+export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [], envioDispositivo, enderecoIndefinido }: {
+  id: number; tipo: "transferencia" | "cliente" | "chegada" | "retirada"; modulos: { id: number; nome: string }[]; tecnicos?: Tecnico[];
+  envioDispositivo?: boolean; enderecoIndefinido?: boolean;
 }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
   const [data, setData] = useState(hojeSP);
-  const [modo, setModo] = useState("");
+  const [modo, setModo] = useState(envioDispositivo ? "correios" : "");
+  const [end, setEnd] = useState<Record<string, string>>({});
   const [tecnicoId, setTecnicoId] = useState<number | "">("");
   const [rastreio, setRastreio] = useState("");
   const [prazo, setPrazo] = useState("");
@@ -23,16 +26,20 @@ export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [] }: {
   const [chips, setChips] = useState<Record<string, string>>({});
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const rotulo = tipo === "transferencia" ? "Preparar e enviar" : tipo === "cliente" ? "Enviar ao cliente" : "Registrar chegada";
+  const rotulo = tipo === "transferencia" ? "Preparar e enviar" : tipo === "cliente" ? (envioDispositivo ? "Enviar e encerrar" : "Enviar ao cliente") : tipo === "retirada" ? "Registrar retirada" : "Registrar chegada";
+  const semEnvio = tipo === "chegada" || tipo === "retirada"; // só data e observação
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
+    if (ocupado) return;
     setOcupado(true); setErro("");
-    const p = tipo === "chegada"
+    const p = semEnvio
       ? { data, observacao: obs, chips }
+      : envioDispositivo
+      ? { data, modo_envio: "correios", codigo_rastreio: rastreio.trim(), observacao: obs, chips, ...(enderecoIndefinido ? end : {}) }
       : { data, modo_envio: modo, codigo_rastreio: rastreio, observacao: obs, chips,
           ...(tipo === "transferencia" ? { prazo_chegada: prazo } : { tecnico_id: modo === "tecnico" ? tecnicoId || null : null }) };
-    const { error } = await supabaseBrowser().rpc("atender_solicitacao", { p_id: id, p });
+    const { error } = await rpcSeguro("atender_solicitacao", { p_id: id, p });
     setOcupado(false);
     if (error) return setErro(error.message);
     setAberto(false);
@@ -42,10 +49,10 @@ export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [] }: {
   if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>{rotulo}</button>;
   return (
     <form onSubmit={enviar} className="grid gap-2 rounded border border-slate-200 p-3 sm:grid-cols-4">
-      <label className="text-xs">{tipo === "chegada" ? "Data da chegada" : "Data de envio"}
+      <label className="text-xs">{tipo === "chegada" ? "Data da chegada" : tipo === "retirada" ? "Data da retirada" : "Data de envio"}
         <input type="date" className="campo" value={data} max={hojeSP()} onChange={(e) => setData(e.target.value)} required />
       </label>
-      {tipo !== "chegada" && (
+      {!semEnvio && !envioDispositivo && (
         <label className="text-xs">Meio de envio
           <select className="campo" value={modo} onChange={(e) => { setModo(e.target.value); setTecnicoId(""); }} required>
             <option value="">Selecione</option>
@@ -61,10 +68,23 @@ export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [] }: {
           </select>
         </label>
       )}
-      {tipo !== "chegada" && MODOS_COM_RASTREIO.includes(modo) && (
-        <label className="text-xs">Código de rastreio
-          <input className="campo" value={rastreio} onChange={(e) => setRastreio(e.target.value)} />
+      {!semEnvio && (envioDispositivo || MODOS_COM_RASTREIO.includes(modo)) && (
+        <label className="text-xs">Código de rastreio{envioDispositivo && " (obrigatório)"}
+          <input className="campo" value={rastreio} onChange={(e) => setRastreio(e.target.value)} required={envioDispositivo} />
         </label>
+      )}
+      {envioDispositivo && enderecoIndefinido && (
+        <fieldset className="grid gap-2 rounded border border-amber-300 bg-amber-50 p-2 sm:col-span-4 sm:grid-cols-4">
+          <legend className="px-1 text-xs font-medium text-amber-800">Endereço de entrega (obrigatório para encerrar o envio)</legend>
+          {([["envio_remetente", "Remetente", true, "sm:col-span-2"], ["envio_cep", "CEP", true, ""], ["envio_uf", "UF", true, ""],
+            ["envio_rua", "Rua", true, "sm:col-span-2"], ["envio_numero", "Número", true, ""], ["envio_complemento", "Complemento", false, ""],
+            ["envio_bairro", "Bairro", false, "sm:col-span-2"], ["envio_cidade", "Cidade", true, "sm:col-span-2"]] as const).map(([k, n, ob, c]) => (
+            <label key={k} className={`text-xs ${c}`}>{n}{!ob && " (opcional)"}
+              <input className="campo" required={ob} maxLength={k === "envio_uf" ? 2 : undefined} value={end[k] ?? ""}
+                onChange={(e) => setEnd({ ...end, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : e.target.value })} />
+            </label>
+          ))}
+        </fieldset>
       )}
       {tipo === "transferencia" && (
         <label className="text-xs">Prazo de chegada
@@ -83,7 +103,7 @@ export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [] }: {
         <input className="campo" value={obs} onChange={(e) => setObs(e.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2 sm:col-span-4">
-        <button className="btn" disabled={ocupado}>{rotulo}</button>
+        <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : rotulo}</button>
         <button type="button" className="btn-sec" onClick={() => setAberto(false)}>Fechar</button>
         {erro && <span className="text-xs text-marca-700">{erro}</span>}
       </div>

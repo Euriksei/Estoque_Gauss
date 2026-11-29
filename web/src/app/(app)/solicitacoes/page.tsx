@@ -4,57 +4,105 @@ import { getCatalogo, getLocais, getTecnicos, getUsuario } from "@/lib/dados";
 import { Colapsavel } from "@/components/Colapsavel";
 import { Acao } from "@/components/Acao";
 import { AtenderSolicitacao } from "@/components/AtenderSolicitacao";
+import { Ajuda } from "@/components/Ajuda";
+import { AJUDA } from "@/components/AjudaTextos";
 import { PedidoCard } from "@/components/PedidoCard";
-import { SolicitacaoForm } from "@/components/SolicitacaoForm";
+import { SecaoRetratil } from "@/components/SecaoRetratil";
+import { SoAsMinhas } from "@/components/SoAsMinhas";
+import { ResponsavelSelect } from "@/components/ResponsavelSelect";
+import { NovaSolicitacao, type SaldoLivre } from "@/components/SolicitacaoForm";
 import type { DedicadoNoLocal } from "@/components/TransferenciaForm";
-import { SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
+import { hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 // Solicitações = o agendamento pede envio para cliente (itens livres ou dedicado inteiro) ou a retirada de
 // um dedicado no cliente. O estoque aceita (em produção, prazo de 1 dia) e atende.
-export default async function Solicitacoes() {
+// Busca da tela: HW do chamado ("123", "hw123", "HW-0123": compara os dígitos), nº da solicitação ou nome do cliente/unidade.
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function casa(termo: string, s: Pedido, cliente: string) {
+  const t = termo.trim();
+  if (!t) return true;
+  if (/^(hw)?[\s#-]*\d+$/i.test(t)) {
+    const n = Number(t.replace(/\D/g, ""));
+    const hw = s.chamado_url?.match(/HW-?(\d+)/i)?.[1];
+    if ((hw && Number(hw) === n) || s.id === n) return true;
+  }
+  return semAcento(cliente).includes(semAcento(t));
+}
+
+export default async function Solicitacoes({ searchParams }: { searchParams: { q?: string } }) {
+  const q = (searchParams.q ?? "").trim();
   const usuario = (await getUsuario())!;
-  // O técnico só usa Transferências.
-  if ((usuario.perfil as string) === "tecnico") redirect("/transferencias");
+  // O técnico não tem telas (o layout mostra o aviso).
+  if ((usuario.perfil as string) === "tecnico") redirect("/");
   const sb = supabaseServer();
-  const [{ todos }, cat, ped, acoes, ded, tecnicos] = await Promise.all([
+  // Pendentes, em compra e em produção vêm todas; concluídas e canceladas, só as últimas 30 de cada (o resto está no Histórico).
+  // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
+  const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
+  const ULTIMAS = 30;
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio";
+  const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
+  const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
+  const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
     getLocais(usuario), getCatalogo(),
-    sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", ["enviar_cliente", "enviar_dedicado", "retirar_dedicado"]).order("id", { ascending: false }).limit(200),
-    sb.from("solicitacao_acoes").select("id,situacao,pode_aceitar,pode_atender,pode_cancelar"),
+    solic().in("status", ["aberta", "em_producao"]),
+    solic().not("status", "in", "(aberta,em_producao,cancelada)").limit(ULTIMAS),
+    solic().eq("status", "cancelada").limit(ULTIMAS),
+    acoesQ().in("status", ["aberta", "em_producao"]),
+    acoesQ().not("status", "in", "(aberta,em_producao,cancelada)").limit(ULTIMAS),
+    acoesQ().eq("status", "cancelada").limit(ULTIMAS),
     sb.from("dedicados_posicao").select("unidade_id,local_id,produto_id,condicao,quantidade").eq("situacao", "em_local"),
     getTecnicos(),
+    sb.from("usuario").select("id,nome").eq("ativo", true).neq("perfil", "tecnico").order("nome"),
+    sb.from("saldo").select("local_id,produto_id,condicao,quantidade").is("reservado_unidade_id", null).gt("quantidade", 0),
   ]);
-  const pedidos = (ped.data ?? []) as unknown as Pedido[];
-  const acao = new Map(((acoes.data ?? []) as AcoesPedido[]).map((a) => [a.id, a]));
+  const erroCarga = [pAtivas, pConcl, pCanc, aAtivas].find((r) => r.error)?.error?.message;
+  const pedidos = [pAtivas, pConcl, pCanc].flatMap((r) => (r.data ?? []) as unknown as Pedido[]);
+  const acao = new Map([aAtivas, aConcl, aCanc].flatMap((r) => (r.data ?? []) as unknown as AcoesPedido[]).map((a) => [a.id, a]));
+  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
   const dedicados = (ded.data ?? []) as DedicadoNoLocal[];
   const prod = new Map(cat.produtos.map((p) => [p.id, p]));
   const nomeUn = new Map(cat.todasUnidades.map((u) => [u.id, nomeUnidade(u)]));
   const nomeLocal = new Map(todos.map((l) => [l.id, l.nome]));
   const estoques = todos.filter((l) => l.tipo === "estoque");
+  const nomeTec = new Map(tecnicos.map((t) => [t.id, t.nome]));
   const situacao = (s: Pedido) => acao.get(s.id)?.situacao ?? s.status;
   const junto = (origem: number | null) => (u: number) => dedicados.filter((d) => d.local_id === origem && d.unidade_id === u && d.quantidade > 0)
     .map((d) => `${d.quantidade}× ${nomeItem(prod.get(d.produto_id)?.nome, prod.get(d.produto_id)?.usa_chip, d.condicao)}`);
+  const clienteDe = (s: Pedido) => (s.unidade_id ? nomeUn.get(s.unidade_id) ?? "" : "");
+  const achados = q ? pedidos.filter((s) => casa(q, s, clienteDe(s))) : pedidos;
   const grupos = [
-    { titulo: "Pendentes", sit: ["aberta"] },
+    { titulo: "Pendentes", sit: ["aberta", "em_compra"] },
     { titulo: "Em produção", sit: ["em_producao"] },
-    { titulo: "Concluídas e canceladas", sit: ["atendida", "cancelada", "em_transito", "recebido"] },
+    { titulo: "Concluídas", sit: ["atendida", "em_transito", "recebido"] },
+    { titulo: "Canceladas", sit: ["cancelada"] },
   ];
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-bold text-marinho-900">Solicitações de envio ao cliente</h1>
-      <p className="text-sm text-slate-600">O agendamento (ou o administrador) pede: enviar itens ao cliente, enviar o dedicado inteiro de um cliente ou retirar um dedicado no cliente. O estoque aceita e atende.</p>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações de envio ao cliente <Ajuda titulo="Solicitações">{AJUDA.solicitacoes}</Ajuda></h1>
+      <p className="text-sm text-slate-600">O agendamento (ou o administrador) pede um envio de dispositivo ao cliente ou a separação de itens para um técnico retirar, sempre do estoque livre. O estoque aceita e atende.</p>
       {(usuario.perfil === "agendamento" || usuario.perfil === "admin") && (
-        <Colapsavel rotulo="Nova solicitação">
-          <SolicitacaoForm produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} dedicados={dedicados} />
-        </Colapsavel>
+        <NovaSolicitacao produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldoLivre.data ?? []) as SaldoLivre[]} />
       )}
+      {erroCarga && <p className="rounded border border-marca-100 bg-marca-50 p-2 text-sm text-marca-700">Não foi possível carregar tudo: {erroCarga}. Recarregue a página.</p>}
+      <SoAsMinhas total={minhas}>
+      <form className="flex flex-wrap items-center gap-2" role="search">
+        <input name="q" defaultValue={q} placeholder="Buscar chamado, nº ou cliente" className="campo w-72" aria-label="Buscar chamado, nº ou cliente" />
+        <button className="btn-sec">Buscar</button>
+        {q && <a className="text-sm text-marinho-700 underline" href="/solicitacoes">Limpar</a>}
+        {q && <span className="text-sm text-slate-600">{achados.length} {achados.length === 1 ? "encontrada" : "encontradas"}</span>}
+        {q && (
+          <a className="text-sm text-marinho-700 underline" href={`/historico?periodo=custom&de=2020-01-01&ate=${hojeSP()}&q=${encodeURIComponent(q)}`}>
+            {achados.length === 0 ? "Nada aqui. Buscar no Histórico" : "Buscar no Histórico"}
+          </a>
+        )}
+      </form>
       {grupos.map((g) => {
-        const lista = pedidos.filter((s) => g.sit.includes(situacao(s)));
+        const lista = achados.filter((s) => g.sit.includes(situacao(s)));
         return (
-          <section key={g.titulo} className="space-y-3">
-            <h2 className="font-medium">{g.titulo} ({lista.length})</h2>
+          <SecaoRetratil key={g.titulo} id={`solicitacoes-${g.titulo}`} titulo={g.titulo} total={lista.length} inicial={g.titulo === "Pendentes"} forcar={!!q && lista.length > 0}>
             {lista.map((s) => {
               const a = acao.get(s.id);
               const sit = situacao(s);
@@ -63,18 +111,25 @@ export default async function Solicitacoes() {
               const modulos = s.solicitacao_item.filter((i) => i.produto?.usa_chip && !i.condicao).map((i) => ({ id: i.id, nome: i.produto?.nome ?? "" }));
               return (
                 <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
+                  nomeTecnico={nomeTec} faltando={a?.itens_faltando} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={!!a?.responsavel_id && a.responsavel_id === usuario.id} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
+                  controleResponsavel={usuario.perfil === "admin" && ["aberta", "em_compra", "em_producao"].includes(sit) ? <ResponsavelSelect id={s.id} atual={a?.responsavel_id ?? null} usuarios={(elegiveis.data ?? []) as { id: string; nome: string }[]} /> : undefined}
                   de={retirar ? cliente : s.origem_id ? nomeLocal.get(s.origem_id) ?? "?" : "?"}
-                  para={retirar ? (s.destino_id ? nomeLocal.get(s.destino_id) ?? "?" : "?") : cliente}>
+                  para={retirar ? (s.destino_id ? nomeLocal.get(s.destino_id) ?? "?" : "?") : s.tipo === "separacao_retirada" ? `retirada para ${cliente}` : cliente}>
                   {a?.pode_aceitar && <Acao fn="aceitar_solicitacao" args={{ p_id: s.id }} texto="Aceitar" />}
-                  {a?.pode_atender && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} />}
+                  {a?.em_compra && <span className="inline-flex items-center gap-2"><span className="text-xs text-slate-500">Aguardando chegada do item no estoque</span><button type="button" className="inline-flex cursor-not-allowed items-center rounded-lg bg-slate-200 px-4 py-2 text-sm font-semibold text-slate-500" disabled>Aceitar</button></span>}
+                  {a?.pode_atender && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} />}
                   {a?.pode_cancelar && <Acao fn="cancelar_solicitacao" args={{ p_id: s.id }} texto="Cancelar solicitação" secundario confirmar="Cancelar esta solicitação?" />}
                 </PedidoCard>
               );
             })}
             {lista.length === 0 && <p className="text-sm text-slate-500">Nenhuma.</p>}
-          </section>
+            {(g.titulo === "Concluídas" || g.titulo === "Canceladas") && lista.length >= ULTIMAS && (
+              <p className="text-xs text-slate-600">Mostrando as últimas {ULTIMAS}. <a className="text-marinho-700 underline" href="/historico?periodo=30d">Ver mais no Histórico</a></p>
+            )}
+          </SecaoRetratil>
         );
       })}
+      </SoAsMinhas>
     </div>
   );
 }

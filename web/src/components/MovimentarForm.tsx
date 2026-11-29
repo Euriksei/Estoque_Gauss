@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabaseBrowser } from "@/lib/supabase/client";
+import { rpcSeguro } from "@/lib/supabase/client";
 import { Busca } from "@/components/Busca";
-import { ItensEditor, itemVazio, itensParaRpc } from "@/components/ItensEditor";
+import { ItensEditor, itemVazio, itensParaRpc, kitPendente } from "@/components/ItensEditor";
 import { MODOS, MODOS_COM_RASTREIO, TIPOS, VINCULOS, hojeSP, nomeItem, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
 
 export type Saldo = { local_id: number; produto_id: number; condicao: string; reservado_unidade_id: number | null; quantidade: number };
@@ -72,6 +72,10 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
     return { disponivel: d, passou: (retirada.get(k)?.qtd ?? 0) > d };
   };
 
+  // Card verde quando o item está completo; amarelo quando a saída passa do saldo.
+  const itemValido = (it: ItemForm) => it.produto_id !== "" && it.quantidade > 0 && (!usaChip(it.produto_id) || !!it.chip) && !kitPendente([it], associados);
+  const semSaldo = (it: ItemForm) => (dispLinha(it)?.passou ? "Sem saldo suficiente neste estoque" : null);
+
   // Cancelar: volta tudo ao estado inicial, sem gravar.
   function cancelar() {
     if (itens.some((it) => it.produto_id !== "") && !confirm("Descartar os itens preenchidos?")) return;
@@ -81,10 +85,11 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
+    if (enviando) return;
     if (faltas.length > 0) return setMsg({ ok: false, texto: faltas.join(" ") });
     setEnviando(true);
     setMsg(null);
-    const { error } = await supabaseBrowser().rpc("registrar_movimentacao", {
+    const { error } = await rpcSeguro("registrar_movimentacao", {
       p: {
         tipo, data, local_id: localId, unidade_id: unidadeId || null,
         numero_nf: nf, finalidade, chamado_url: chamado, observacao: obs, itens: linhasRpc(),
@@ -104,7 +109,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
 
   return (
     <form onSubmit={enviar} className="card space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className={`grid gap-3 ${locais.length > 1 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         <label className="text-sm">Tipo
           <select className="campo mt-1" value={tipo} onChange={(e) => {
             const t = e.target.value;
@@ -115,13 +120,15 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
             {tipos.map((t) => <option key={t} value={t}>{TIPOS[t]}</option>)}
           </select>
         </label>
-        <label className="text-sm">Local
-          {/* Só os estoques que o usuário movimenta; se for um só, já vem escolhido e travado. */}
-          <select className="campo mt-1" value={localId} onChange={(e) => setLocalId(e.target.value ? Number(e.target.value) : "")} required disabled={locais.length === 1}>
-            {locais.length > 1 && <option value="">Selecione</option>}
-            {locais.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
-          </select>
-        </label>
+        {/* Só os estoques que o usuário movimenta; se for um só, o seletor some e ele já vem escolhido. */}
+        {locais.length > 1 && (
+          <label className="text-sm">Local
+            <select className="campo mt-1" value={localId} onChange={(e) => setLocalId(e.target.value ? Number(e.target.value) : "")} required>
+              <option value="">Selecione</option>
+              {locais.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
+            </select>
+          </label>
+        )}
         <label className="text-sm">Data
           <input type="date" className="campo mt-1" value={data} max={hojeSP()} onChange={(e) => setData(e.target.value)} required />
         </label>
@@ -202,7 +209,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
       )}
 
       <ItensEditor key={tipo} itens={itens} onChange={setItens} produtos={produtos} associados={associados}
-        chicote="sim" disponivel={dispLinha}
+        chicote="sim" chip="sim" disponivel={dispLinha} cards valido={itemValido} aviso={semSaldo}
         unidades={unidades} reserva={tipo === "AJUSTE" ? "reservar" : "nenhuma"} permiteNegativo={tipo === "AJUSTE"} />
 
       <label className="block text-sm">{tipo === "AJUSTE" ? "Justificativa (obrigatória; escolha Aumentar ou Reduzir em cada item)" : tipo === "DESCARTE" ? "Justificativa (obrigatória)" : "Observação"}
@@ -211,7 +218,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
 
       {msg && <p className={`text-sm ${msg.ok ? "text-green-700" : "text-marca-700"}`}>{msg.texto}</p>}
       <div className="flex gap-2">
-        <button className="btn" disabled={enviando}>Registrar</button>
+        <button className="btn" disabled={enviando}>{enviando ? "Salvando..." : "Registrar"}</button>
         <button type="button" className="btn-sec" onClick={cancelar} disabled={enviando}>Cancelar</button>
       </div>
     </form>

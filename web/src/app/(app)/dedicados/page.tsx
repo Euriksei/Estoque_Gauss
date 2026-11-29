@@ -13,8 +13,8 @@ const SITUACAO = { em_local: "Guardado", em_transito: "Em trânsito", entregue: 
 
 export default async function Dedicados() {
   const usuario = (await getUsuario())!;
-  // O técnico só usa Transferências e Solicitações.
-  if ((usuario.perfil as string) === "tecnico") redirect("/transferencias");
+  // O técnico não tem telas (o layout mostra o aviso).
+  if ((usuario.perfil as string) === "tecnico") redirect("/");
   const sb = supabaseServer();
   const [{ todos, operaveis }, cat, pos, hist, tecnicos] = await Promise.all([
     getLocais(usuario), getCatalogo(),
@@ -36,7 +36,7 @@ export default async function Dedicados() {
     <div className="space-y-5">
       <h1 className="text-xl font-bold text-marinho-900">Itens dedicados a clientes</h1>
       <p className="text-sm text-slate-600">Itens reservados para um cliente ficam fora do estoque livre. Aqui você acompanha onde está cada um, do estoque até a entrega. Depois de dedicado, o item só se movimenta por esta tela, e vai sempre o dedicado inteiro da unidade naquele local: transferir para outro estoque ou enviar ao cliente.</p>
-      {unidadesComItens.length === 0 && <p className="text-sm text-slate-500">Nenhum item dedicado ainda. Para criar um, use "Dedicado para" em Registrar (devolução de cliente, ajuste) ou em Transferências.</p>}
+      {unidadesComItens.length === 0 && <p className="text-sm text-slate-500">Nenhum item dedicado ainda. Para criar um, use "Dedicado para" no ajuste em Registrar.</p>}
       {unidadesComItens.map((u) => (
         <div key={u} className="card space-y-3">
           <h2 className="font-medium">{nomeUn.get(u)}</h2>

@@ -17,12 +17,15 @@ type Props = {
   chip?: "sim" | "nenhum";
   // Saídas: saldo disponível da linha no local escolhido (null = não mostrar) e se a quantidade passou dele.
   disponivel?: (it: ItemForm) => { disponivel: number; passou: boolean } | null;
+  cards?: boolean; // cada item num card, com os rótulos em todos (Solicitações)
+  valido?: (it: ItemForm) => boolean; // card verde quando o item está completo
+  aviso?: (it: ItemForm) => string | null; // aviso âmbar no card (ex.: sem estoque)
   permiteVazio?: boolean; // deixa tirar a última linha (pedido que leva só dedicado)
 };
 
 export const itemVazio = (): ItemForm => ({ produto_id: "", quantidade: 1 });
 
-export function ItensEditor({ itens, onChange, produtos, associados, unidades, reserva = "nenhuma", permiteNegativo, chicote = "nenhum", chip = "sim", disponivel, permiteVazio }: Props) {
+export function ItensEditor({ itens, onChange, produtos, associados, unidades, reserva = "nenhuma", permiteNegativo, chicote = "nenhum", chip = "sim", disponivel, permiteVazio, cards, valido, aviso }: Props) {
   const nomeUn = (u: Unidade) => nomeUnidade(u);
   const nomeProd = new Map(produtos.map((p) => [p.id, p.nome]));
 
@@ -33,20 +36,20 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
   return (
     <div className="space-y-2">
       {itens.map((it, i) => (
-        <div key={i} className="grid grid-cols-12 items-end gap-2">
-          <div className="col-span-12 text-xs sm:col-span-5">{i === 0 && <span className="block">Item</span>}
-            <Busca required value={it.produto_id} onChange={(v) => mudar(i, { produto_id: v, chip: undefined, kitAberto: undefined, kit: undefined, kitGrupo: undefined })} placeholder="Digite para buscar o item"
+        <div key={i} className={`grid grid-cols-12 items-end gap-2 ${cards ? `rounded-lg border p-3 ${aviso?.(it) ? "border-yellow-300 bg-yellow-50" : valido?.(it) ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}` : ""}`}>
+          <div className="col-span-12 text-xs sm:col-span-5">{(cards || i === 0) && <span className="block">Item</span>}
+            <Busca required value={it.produto_id} onChange={(v) => { const ob = !!produtos.find((p) => p.id === v)?.kit_escolha_obrigatoria; mudar(i, { produto_id: v, chip: undefined, kitObrigatorio: ob || undefined, kitAberto: ob || undefined, kit: undefined, kitGrupo: undefined }); }} placeholder="Digite para buscar o item"
               opcoes={produtos.map((p) => ({ value: p.id, label: p.nome }))} />
           </div>
           {permiteNegativo && (
-            <label className="col-span-5 text-xs sm:col-span-2">{i === 0 && "Ajuste"}
+            <label className="col-span-5 text-xs sm:col-span-2">{(cards || i === 0) && "Ajuste"}
               <select className="campo" value={it.sentido ?? "mais"} onChange={(e) => mudar(i, { sentido: e.target.value as "mais" | "menos" })}>
                 <option value="mais">Aumentar</option>
                 <option value="menos">Reduzir</option>
               </select>
             </label>
           )}
-          <label className="col-span-3 text-xs sm:col-span-1">{i === 0 && "Qtd."}
+          <label className="col-span-3 text-xs sm:col-span-1">{(cards || i === 0) && "Qtd."}
             <input type="number" className="campo" min={1} step={1} inputMode="numeric" value={it.quantidade || ""}
               onKeyDown={(e) => { if (["-", "+", "e", "E", ".", ","].includes(e.key)) e.preventDefault(); }}
               onChange={(e) => { const n = Math.floor(Number(e.target.value)); mudar(i, { quantidade: n > 0 ? n : 0 }); }} required />
@@ -69,6 +72,7 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
               </select>
             </label>
           )}
+          {(() => { const a = aviso?.(it); return a && <p className="col-span-12 pl-1 text-xs font-medium text-amber-700">{a}</p>; })()}
           {(() => {
             const d = disponivel?.(it);
             return d && (
@@ -95,12 +99,12 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
             );
             return (
               <div className="col-span-12 space-y-1 pl-1 text-sm">
-                <label className="flex flex-wrap items-center gap-2">
+                {it.kitObrigatorio ? <p>Kit <span className="text-xs text-slate-500">(escolha uma opção em cada grupo)</span></p> : <label className="flex flex-wrap items-center gap-2">
                   <input type="checkbox" checked={!it.kitAberto} onChange={(e) => mudar(i, { kitAberto: !e.target.checked, kit: undefined, kitGrupo: undefined })} />
                   Kit completo
                   <span className="text-xs text-slate-500">({linhasKit({ ...it, kitAberto: false }, associados).filter((l) => l.on).map((l) => nomeProd.get(l.produto_id)).join(", ") || "nada obrigatório"})</span>
-                </label>
-                {it.kitAberto && <p className="text-xs text-slate-500">Marque o que vai junto (a quantidade é a do kit).</p>}
+                </label>}
+                {it.kitAberto && !it.kitObrigatorio && <p className="text-xs text-slate-500">Marque o que vai junto (a quantidade é a do kit).</p>}
                 {it.kitAberto && linhas.filter((l) => !l.grupo && l.nivel === 0).map((l) => [linha(l), ...linhas.filter((x) => x.pai === l.produto_id && l.on).map(linha)])}
                 {it.kitAberto && grupos.map((g) => (
                   <div key={g} className="space-y-1 pl-5">
@@ -111,9 +115,9 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
                         <div key={a.associado_id} className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2 pl-5">
                             <label className="flex items-center gap-2">
-                              <input type="radio" name={`kit-${i}-${g}`} checked={(it.kitGrupo?.[g] ?? 0) === a.associado_id}
+                              <input type="radio" name={`kit-${i}-${g}`} checked={(it.kitGrupo?.[g] ?? (it.kitObrigatorio ? -1 : 0)) === a.associado_id} required={it.kitObrigatorio}
                                 onChange={() => mudar(i, { kitGrupo: { ...it.kitGrupo, [g]: a.associado_id } })} />
-                              {a.associado_id ? nomeProd.get(a.associado_id) : "Nenhum"}
+                              {a.associado_id ? nomeProd.get(a.associado_id) : g.toLowerCase().startsWith("case") ? "Nenhuma" : "Nenhum"}
                             </label>
                             {l && disp(l)}
                           </div>
@@ -142,7 +146,7 @@ export function linhasKit(it: ItemForm, associados: Associado[]): LinhaKit[] {
   const out: LinhaKit[] = [];
   if (it.produto_id === "") return out;
   // Kit completo (padrão): vale o kit como cadastrado, sem os ajustes; opcional e grupo sem escolha não vão.
-  if (!it.kitAberto) it = { ...it, kit: undefined, kitGrupo: undefined };
+  if (!it.kitAberto && !it.kitObrigatorio) it = { ...it, kit: undefined, kitGrupo: undefined };
   for (const a of associados.filter((x) => x.produto_id === it.produto_id)) {
     const chave = String(a.associado_id);
     if (a.grupo && it.kitGrupo?.[a.grupo] !== a.associado_id) continue;
@@ -178,3 +182,7 @@ export function itensParaRpc(itens: ItemForm[], associados: Associado[] = []) {
   }
   return linhas;
 }
+
+// Tablet (kit_escolha_obrigatoria): cada grupo do kit precisa de uma escolha (inclusive "Nenhum").
+export const kitPendente = (itens: ItemForm[], associados: Associado[]) =>
+  itens.some((it) => it.kitObrigatorio && associados.some((a) => a.produto_id === it.produto_id && a.grupo && it.kitGrupo?.[a.grupo] === undefined));

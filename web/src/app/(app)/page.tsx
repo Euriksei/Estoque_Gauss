@@ -12,11 +12,11 @@ type LinhaTela = { local_id: number; produto_id: number; reservado_unidade_id: n
 
 export default async function Estoque({ searchParams }: { searchParams: { local?: string; q?: string; grupo?: string; categoria?: string } }) {
   const usuario = (await getUsuario())!;
-  // O técnico só usa Transferências e Solicitações.
-  if ((usuario.perfil as string) === "tecnico") redirect("/transferencias");
+  // O técnico não tem telas (o layout mostra o aviso).
+  if ((usuario.perfil as string) === "tecnico") redirect("/");
   const sb = supabaseServer();
   const [{ data }, { produtos, unidades }, { todos }] = await Promise.all([
-    sb.from("saldo").select("*"),
+    sb.from("saldo").select("*").neq("quantidade", 0), // só o que tem saldo: menos linhas na rede
     getCatalogo(),
     getLocais(usuario),
   ]);
@@ -43,19 +43,20 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
     const saida: LinhaTela[] = [];
     const porChave = new Map<string, LinhaTela>();
     for (const s of lista) {
-      if (!nomeProduto.get(s.produto_id)?.usa_chip) { saida.push({ ...s, chips: null }); continue; }
-      const chave = `${s.local_id}|${s.produto_id}|${s.reservado_unidade_id ?? ""}`;
+      // Sem a coluna Local: soma os locais do filtro (uma linha por item/reserva).
+      const usa = !!nomeProduto.get(s.produto_id)?.usa_chip;
+      const chave = `${s.produto_id}|${s.reservado_unidade_id ?? ""}`;
       let l = porChave.get(chave);
       if (!l) {
         l = { local_id: s.local_id, produto_id: s.produto_id, reservado_unidade_id: s.reservado_unidade_id, quantidade: 0,
-              chips: Object.fromEntries(ORDEM_CHIPS.map((c) => [c, 0])) };
+              chips: usa ? Object.fromEntries(ORDEM_CHIPS.map((c) => [c, 0])) : null };
         porChave.set(chave, l);
         saida.push(l);
       }
-      l.chips![s.condicao] = (l.chips![s.condicao] ?? 0) + s.quantidade;
+      if (l.chips) l.chips[s.condicao] = (l.chips[s.condicao] ?? 0) + s.quantidade;
       l.quantidade += s.quantidade;
     }
-    return saida;
+    return saida.sort((a, b) => (nomeProduto.get(a.produto_id)?.nome ?? "").localeCompare(nomeProduto.get(b.produto_id)?.nome ?? "", "pt-BR"));
   };
   // O dedicado não entra na contagem geral: a tabela principal é só o estoque livre; o dedicado tem a seção própria.
   const linhasTela = agrupar(linhas.filter((s) => s.reservado_unidade_id === null));
@@ -109,7 +110,7 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
         <button className="btn-sec">Filtrar</button>
       </form>
 
-      <TabelaSaldo linhas={linhasTela} comLocal vazio="Nenhum item no estoque livre." nomeLocal={nomeLocal} nomeProduto={nomeProduto} />
+      <TabelaSaldo linhas={linhasTela} vazio="Nenhum item no estoque livre." nomeProduto={nomeProduto} />
 
       {/* Estoque dedicado: separado do livre, por cliente/unidade, com os próprios totais e as colunas de chip. */}
       <section className="space-y-3" aria-labelledby="titulo-dedicado">
@@ -121,7 +122,7 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
           return (
             <div key={u} className="space-y-1" data-dedicado={nomeUn.get(u)}>
               <h3 className="text-sm font-medium">{nomeUn.get(u)} <span className="font-normal text-slate-500">· total {doCliente.reduce((a, l) => a + l.quantidade, 0)}</span></h3>
-              <TabelaSaldo linhas={doCliente} comLocal vazio="" nomeLocal={nomeLocal} nomeProduto={nomeProduto} />
+              <TabelaSaldo linhas={doCliente} vazio="" nomeProduto={nomeProduto} />
             </div>
           );
         })}
@@ -131,26 +132,28 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
 }
 
 // Tabela de saldo: módulos com chip mostram uma coluna por chip (o zero em cinza) e a quantidade total.
-function TabelaSaldo({ linhas, comLocal, vazio, nomeLocal, nomeProduto }: {
-  linhas: LinhaTela[]; comLocal?: boolean; vazio: string;
-  nomeLocal: Map<number, string>; nomeProduto: Map<number, { nome: string; categoria?: { nome: string } | null }>;
+// Item (com a categoria embaixo) fica fixo à esquerda ao rolar para o lado; o cabeçalho fica fixo ao rolar para baixo.
+function TabelaSaldo({ linhas, vazio, nomeProduto }: {
+  linhas: LinhaTela[]; vazio: string;
+  nomeProduto: Map<number, { nome: string; categoria?: { nome: string } | null }>;
 }) {
   const temModulo = linhas.some((l) => l.chips);
-  const colunas = (comLocal ? 3 : 2) + (temModulo ? ORDEM_CHIPS.length : 0);
+  const colunas = 1 + (temModulo ? ORDEM_CHIPS.length : 0);
   return (
-    <div className="card overflow-x-auto p-0">
-      <table className="w-full">
-        <thead className="border-b border-slate-200">
-          <tr>{comLocal && <th className="th">Local</th>}<th className="th">Categoria</th><th className="th">Item</th>
-            {temModulo && ORDEM_CHIPS.map((c) => <th key={c} className="th text-right" title="Módulos: saldo por chip">{CHIPS[c]}</th>)}
-            <th className="th text-right">{temModulo ? "Qtd. total" : "Qtd."}</th></tr>
+    <div className="card max-h-[70vh] overflow-auto p-0">
+      <table className="w-full border-separate border-spacing-0">
+        <thead className="sticky top-0 z-20 bg-white">
+          <tr><th className="th sticky left-0 z-30 border-b border-slate-200 bg-white">Item</th>
+            {temModulo && ORDEM_CHIPS.map((c) => <th key={c} className="th border-b border-slate-200 text-right" title="Módulos: saldo por chip">{CHIPS[c]}</th>)}
+            <th className="th border-b border-slate-200 text-right">{temModulo ? "Qtd. total" : "Qtd."}</th></tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+        <tbody>
           {linhas.map((s, i) => (
-            <tr key={i}>
-              {comLocal && <td className="td">{nomeLocal.get(s.local_id)}</td>}
-              <td className="td">{nomeProduto.get(s.produto_id)?.categoria?.nome}</td>
-              <td className="td">{nomeProduto.get(s.produto_id)?.nome}</td>
+            <tr key={i} className="[&>td]:border-b [&>td]:border-slate-100">
+              <td className="td sticky left-0 z-10 bg-white">
+                <span className="block">{nomeProduto.get(s.produto_id)?.nome}</span>
+                <span className="block text-xs text-slate-500">{nomeProduto.get(s.produto_id)?.categoria?.nome}</span>
+              </td>
               {temModulo && ORDEM_CHIPS.map((c) => (
                 <td key={c} data-chip={c} className={`td text-right ${s.chips && s.chips[c] === 0 ? "text-slate-400" : ""}`}>
                   {s.chips ? s.chips[c] : ""}

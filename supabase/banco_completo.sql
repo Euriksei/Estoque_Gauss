@@ -3880,3 +3880,963 @@ begin
   raise notice 'Ajuste % gravado em Nova Lima: % linhas', v_mov, v_n;
 end $$;
 
+
+
+-- ============================================================ Solicitações v2 (atualizar_solicitacoes_v2.sql)
+-- Solicitações v2: só 2 tipos novos na criação (envio_dispositivo e separacao_retirada), prazo, SLA,
+-- dados de envio, técnico da retirada, chip obrigatório em item com chip; marca do kit de tablet.
+-- Rode uma vez depois de atualizar_planilha_oficial.sql. Idempotente.
+-- Os tipos antigos (enviar_cliente, enviar_dedicado, retirar_dedicado) ficam no banco por causa do histórico:
+-- não são mais criados, mas as abertas continuam sendo aceitas, atendidas e canceladas como antes.
+
+-- ---------------------------------------------------------------- 1. Tabelas
+alter table solicitacao drop constraint if exists solicitacao_tipo_valido;
+alter table solicitacao add constraint solicitacao_tipo_valido
+  check (tipo in ('transferencia', 'enviar_cliente', 'enviar_dedicado', 'retirar_dedicado', 'legado',
+                  'envio_dispositivo', 'separacao_retirada'));
+
+alter table solicitacao add column if not exists prazo                 date;
+alter table solicitacao add column if not exists sla_dias              integer;
+alter table solicitacao add column if not exists sla_data              date;
+alter table solicitacao add column if not exists endereco_indefinido   boolean;
+alter table solicitacao add column if not exists envio_remetente       text;
+alter table solicitacao add column if not exists envio_cep             text;
+alter table solicitacao add column if not exists envio_rua             text;
+alter table solicitacao add column if not exists envio_numero          text;
+alter table solicitacao add column if not exists envio_complemento     text;
+alter table solicitacao add column if not exists envio_bairro          text;
+alter table solicitacao add column if not exists envio_cidade          text;
+alter table solicitacao add column if not exists envio_uf              text;
+alter table solicitacao add column if not exists retirada_tecnico_id   integer references tecnico(id);
+alter table solicitacao add column if not exists retirada_tecnico_nome text;
+
+-- Kit com escolha obrigatória em cada grupo (sem "Kit completo" na tela): os tablets.
+alter table produto add column if not exists kit_escolha_obrigatoria boolean not null default false;
+update produto set kit_escolha_obrigatoria = true
+ where nome in ('Tablet Samsung', 'Tablet Multilaser') and not kit_escolha_obrigatoria;
+
+-- ---------------------------------------------------------------- 2. SLA
+-- n dias úteis (seg a sex, sem feriados) depois de p_data.
+create or replace function public.fn_somar_dias_uteis(p_data date, p_n integer) returns date
+language plpgsql immutable set search_path = public as $$
+declare d date := p_data; i integer := 0;
+begin
+  while i < p_n loop
+    d := d + 1;
+    if extract(isodow from d) < 6 then i := i + 1; end if;
+  end loop;
+  return d;
+end $$;
+
+-- SLA pela soma das quantidades (periféricos do kit inclusos): até 20 itens 1 dia útil, acima 2.
+create or replace function public.calcular_sla(p_total integer) returns jsonb
+language sql stable set search_path = public as $$
+  select jsonb_build_object('sla_dias', n, 'sla_data', fn_somar_dias_uteis(fn_hoje(), n))
+    from (select case when coalesce(p_total, 0) > 20 then 2 else 1 end as n) x
+$$;
+
+-- ---------------------------------------------------------------- 3. criar_solicitacao
+-- p: {tipo: envio_dispositivo | separacao_retirada, origem_id, unidade_id, finalidade, chamado_url?, observacao?,
+--     prazo (YYYY-MM-DD, de hoje em diante), itens:[{produto_id, quantidade, condicao (obrigatória se usa chip)}],
+--     envio_dispositivo:  endereco_indefinido, envio_remetente, envio_cep, envio_rua, envio_numero,
+--                         envio_complemento, envio_bairro, envio_cidade, envio_uf
+--     separacao_retirada: retirada_tecnico_id (tecnico.id) ou retirada_tecnico_nome (sem cadastro)}
+create or replace function public.criar_solicitacao(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_tipo text := nullif(p->>'tipo',''); v_un integer := nullif(p->>'unidade_id','')::int;
+  v_orig integer := nullif(p->>'origem_id','')::int; v_id bigint; v_v text;
+  v_n integer := coalesce(jsonb_array_length(nullif(p->'itens','null'::jsonb)), 0);
+  v_chamado text := nullif(btrim(p->>'chamado_url'), '');
+  v_fin text := lower(nullif(btrim(p->>'finalidade'), ''));
+  v_prazo date; v_total integer; v_sla jsonb;
+  v_indef boolean := coalesce(nullif(p->>'endereco_indefinido','')::boolean, false);
+  v_tec integer := nullif(p->>'retirada_tecnico_id','')::int;
+  v_tec_nome text := nullif(btrim(p->>'retirada_tecnico_nome'), '');
+begin
+  if fn_perfil() is null or fn_perfil()::text not in ('agendamento','admin') then
+    raise exception 'Só o agendamento e o administrador criam solicitação (transferência entre estoques é pedido de transferência)' using errcode = '42501';
+  end if;
+  if v_tipo is null or v_tipo not in ('envio_dispositivo','separacao_retirada') then
+    raise exception 'Tipo de solicitação inválido: use envio_dispositivo ou separacao_retirada';
+  end if;
+  if v_un is null or not exists (select 1 from unidade_cliente where id = v_un) then raise exception 'Informe o cliente'; end if;
+  if v_orig is null or not exists (select 1 from local where id = v_orig and tipo = 'estoque') then
+    raise exception 'Informe o estoque de onde sai';
+  end if;
+  if v_fin is null or v_fin not in ('mobilizacao','manutencao') then
+    raise exception 'Informe a finalidade: mobilizacao ou manutencao';
+  end if;
+  if v_chamado is not null and v_chamado !~* '^https?://' then
+    raise exception 'O link do chamado deve começar com http:// ou https://';
+  end if;
+  if v_n = 0 then raise exception 'Informe ao menos um item'; end if;
+
+  begin
+    v_prazo := nullif(p->>'prazo','')::date;
+  exception when others then raise exception 'Prazo inválido';
+  end;
+  if v_prazo is null then raise exception 'Informe o prazo'; end if;
+  if v_prazo < fn_hoje() then raise exception 'O prazo não pode ser no passado'; end if;
+
+  if v_tipo = 'envio_dispositivo' then
+    if not v_indef then
+      select string_agg(r, ', ') into v_v from (values
+        ('remetente', 'envio_remetente'), ('CEP', 'envio_cep'), ('rua', 'envio_rua'), ('número', 'envio_numero'),
+        ('cidade', 'envio_cidade'), ('UF', 'envio_uf')) as c(r, k)
+       where nullif(btrim(p->>c.k), '') is null;
+      if v_v is not null then
+        raise exception 'Preencha os dados de envio (%) ou marque "Endereço ainda não definido"', v_v;
+      end if;
+    end if;
+    v_tec := null; v_tec_nome := null;
+  else
+    v_indef := null;
+    if v_tec is not null then
+      if not exists (select 1 from tecnico where id = v_tec and ativo) then raise exception 'Técnico inválido'; end if;
+      if not exists (select 1 from local where tecnico_id = v_tec and tipo = 'tecnico') then
+        raise exception 'Este técnico não tem estoque (carro) cadastrado';
+      end if;
+      v_tec_nome := null;
+    elsif v_tec_nome is null then
+      raise exception 'Informe o técnico que vai retirar (ou o nome do técnico sem cadastro)';
+    end if;
+  end if;
+
+  insert into solicitacao (tipo, tecnico_id, origem_id, unidade_id, chamado_url, observacao, finalidade, prazo,
+                           endereco_indefinido, envio_remetente, envio_cep, envio_rua, envio_numero, envio_complemento,
+                           envio_bairro, envio_cidade, envio_uf, retirada_tecnico_id, retirada_tecnico_nome)
+  select v_tipo, auth.uid(), v_orig, v_un, v_chamado, nullif(p->>'observacao',''), v_fin, v_prazo, v_indef,
+         case when e then nullif(btrim(p->>'envio_remetente'), '') end, case when e then nullif(btrim(p->>'envio_cep'), '') end,
+         case when e then nullif(btrim(p->>'envio_rua'), '') end, case when e then nullif(btrim(p->>'envio_numero'), '') end,
+         case when e then nullif(btrim(p->>'envio_complemento'), '') end, case when e then nullif(btrim(p->>'envio_bairro'), '') end,
+         case when e then nullif(btrim(p->>'envio_cidade'), '') end, case when e then upper(nullif(btrim(p->>'envio_uf'), '')) end,
+         v_tec, v_tec_nome
+    from (select v_tipo = 'envio_dispositivo' as e) x
+  returning id into v_id;
+  perform fn_gravar_itens_pedido(v_id, p->'itens', false);
+
+  select string_agg(distinct pr.nome, ', ') into v_v
+    from solicitacao_item i join produto pr on pr.id = i.produto_id
+   where i.solicitacao_id = v_id and pr.usa_chip and i.condicao is null;
+  if v_v is not null then raise exception 'Escolha o chip de: %', v_v; end if;
+
+  select sum(quantidade) into v_total from solicitacao_item where solicitacao_id = v_id;
+  v_sla := calcular_sla(v_total);
+  update solicitacao set sla_dias = (v_sla->>'sla_dias')::int, sla_data = (v_sla->>'sla_data')::date where id = v_id;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------- 4. atender_solicitacao
+-- envio_dispositivo:  {data, modo_envio, tecnico_id?, codigo_rastreio?, observacao?, chips?} -> SAIDA_CLIENTE
+-- separacao_retirada: {data?, observacao?, chips?} -> técnico cadastrado: ENVIO_TECNICO para o carro dele;
+--                     sem cadastro: SAIDA_CLIENTE para a unidade, modo retirada, com o nome na observação.
+create or replace function public.atender_solicitacao(p_id bigint, p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  s solicitacao; v_mov bigint; v_itens jsonb; v_resp integer; v_un integer; v_ded jsonb;
+  v_obs text := coalesce(nullif(p->>'observacao',''), null);
+begin
+  if fn_perfil()::text not in ('admin','operador') or fn_perfil() is null then
+    raise exception 'Só administrador e operador atendem solicitações' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text not in ('aberta','em_producao') then raise exception 'Solicitação já encerrada'; end if;
+  if s.tipo <> 'legado' and s.status::text <> 'em_producao' then
+    raise exception 'Aceite a solicitação antes de atender';
+  end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de % (%) dá andamento a esta solicitação',
+      case when s.tipo = 'retirar_dedicado' then 'destino' else 'origem' end,
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+
+  if s.tipo = 'legado' then
+    if s.origem_id is null or s.destino_id is null then raise exception 'Pedido sem origem ou destino'; end if;
+    select jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', reservar_para_unidade_id,
+                                        'reservado_unidade_id', reservado_unidade_id,
+                                        'condicao', coalesce(p->'chips'->>(id::text),
+                                                             p->'chips'->>(produto_id::text || '|' || coalesce(reservar_para_unidade_id::text, '')),
+                                                             condicao::text, 'novo')))
+      into v_itens from solicitacao_item where solicitacao_id = p_id;
+    v_mov := criar_transferencia(p || jsonb_build_object('origem_id', s.origem_id, 'destino_id', s.destino_id, 'itens', v_itens));
+
+  else
+    select coalesce(jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', case when s.tipo = 'retirar_dedicado' then s.unidade_id
+                                                                         else reservar_para_unidade_id end,
+                                        'condicao', coalesce(p->'chips'->>(id::text), condicao::text, 'novo'))), '[]'::jsonb)
+      into v_itens from solicitacao_item where solicitacao_id = p_id;
+
+    if s.tipo = 'transferencia' then
+      for v_un in select unidade_id from solicitacao_dedicado where solicitacao_id = p_id order by unidade_id loop
+        v_ded := fn_itens_dedicado(s.origem_id, v_un);
+        if v_ded = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(v_un), (select nome from local where id = s.origem_id);
+        end if;
+        v_itens := v_itens || v_ded;
+      end loop;
+      if nullif(p->>'modo_envio','') is null then raise exception 'Informe o meio de envio'; end if;
+      v_mov := criar_transferencia(jsonb_build_object(
+        'origem_id', s.origem_id, 'destino_id', s.destino_id, 'data', p->>'data', 'modo_envio', p->>'modo_envio',
+        'codigo_rastreio', p->>'codigo_rastreio', 'prazo_chegada', p->>'prazo_chegada',
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      update movimentacao set chamado_url = s.chamado_url where id = v_mov;
+
+    elsif s.tipo = 'separacao_retirada' and s.retirada_tecnico_id is not null then
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'ENVIO_TECNICO', 'local_id', s.origem_id, 'tecnico_id', s.retirada_tecnico_id, 'modo_envio', 'retirada',
+        'data', p->>'data', 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    elsif s.tipo = 'separacao_retirada' then
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'modo_envio', 'retirada', 'finalidade', s.finalidade, 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', 'Retirado por: ' || s.retirada_tecnico_nome || ' (técnico sem cadastro)', s.observacao, v_obs),
+        'itens', v_itens));
+
+    elsif s.tipo in ('enviar_cliente','enviar_dedicado','envio_dispositivo') then
+      if s.tipo = 'enviar_dedicado' then
+        v_itens := fn_itens_dedicado(s.origem_id, s.unidade_id);
+        if v_itens = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(s.unidade_id), (select nome from local where id = s.origem_id);
+        end if;
+      end if;
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'modo_envio', p->>'modo_envio', 'tecnico_id', p->>'tecnico_id', 'codigo_rastreio', p->>'codigo_rastreio',
+        'finalidade', case when s.tipo = 'envio_dispositivo' then s.finalidade end,
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    else  -- retirar_dedicado: o material chegou ao destino; entra como devolução já dedicada à unidade
+      perform set_config('estoque.retirar_dedicado', 'on', true);
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'DEVOLUCAO_CLIENTE', 'local_id', s.destino_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      perform set_config('estoque.retirar_dedicado', '', true);
+    end if;
+  end if;
+
+  update solicitacao set status = 'atendida', movimentacao_id = v_mov where id = p_id;
+  return v_mov;
+end $$;
+
+-- ---------------------------------------------------------------- Permissões
+revoke execute on function public.fn_somar_dias_uteis(date, integer), public.calcular_sla(integer) from public, anon;
+grant execute on function public.fn_somar_dias_uteis(date, integer), public.calcular_sla(integer),
+  public.criar_solicitacao(jsonb), public.atender_solicitacao(bigint, jsonb) to authenticated;
+
+
+
+-- ============================================================ Solicitações: fluxo de compra (atualizar_solicitacoes_compra.sql)
+-- Solicitações: item sem estoque vai para o fluxo de compra.
+-- Rode uma vez depois de atualizar_solicitacoes_v2.sql. Idempotente.
+--  - criar_solicitacao não recusa por falta de saldo; a solicitação nasce marcada (em_compra_na_criacao).
+--  - Envio de dispositivo e separação para retirada ficam "em compra" enquanto faltar saldo LIVRE na origem
+--    (calculado na hora: view solicitacao_acoes.em_compra / itens_faltando, situacao = 'em_compra').
+--  - aceitar_solicitacao recusa enquanto faltar; quando o saldo chega (compra, entrada, ajuste...) volta a aceitar.
+--  - atender_solicitacao continua validando o saldo como antes.
+
+alter table solicitacao add column if not exists em_compra_na_criacao boolean not null default false;
+
+-- Itens que faltam no estoque livre da origem: [{produto_id, nome, condicao, pedido, livre, falta}].
+-- Só para envio_dispositivo e separacao_retirada ainda abertos; nos outros casos, [].
+-- Linha sem chip definido (condicao nula) conta contra o livre de todas as condições do item.
+create or replace function public.fn_itens_faltando(s solicitacao) returns jsonb
+language sql stable security definer set search_path = public as $$
+  with ped as (
+    select produto_id, condicao::text as condicao, sum(quantidade) as q
+      from solicitacao_item where solicitacao_id = s.id and reservado_unidade_id is null
+     group by 1, 2
+  ), liv as (
+    select p.produto_id, p.condicao, p.q,
+           coalesce((select sum(e.delta) from efeito_estoque e
+                      where e.local_id = s.origem_id and e.produto_id = p.produto_id and e.reservado_unidade_id is null
+                        and (p.condicao is null or e.condicao::text = p.condicao)), 0) as livre
+      from ped p
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('produto_id', l.produto_id, 'nome', pr.nome, 'condicao', l.condicao,
+                                               'pedido', l.q, 'livre', greatest(l.livre, 0), 'falta', l.q - greatest(l.livre, 0))
+                            order by pr.nome, l.condicao), '[]'::jsonb)
+    from liv l join produto pr on pr.id = l.produto_id
+   where s.tipo in ('envio_dispositivo','separacao_retirada') and s.status::text = 'aberta'
+     and s.origem_id is not null and l.livre < l.q
+$$;
+
+-- Marca na criação (as linhas entram depois da solicitação, dentro de criar_solicitacao).
+create or replace function public.fn_marcar_em_compra() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao;
+begin
+  select * into s from solicitacao where id = new.solicitacao_id;
+  if s.tipo in ('envio_dispositivo','separacao_retirada') and s.status::text = 'aberta' then
+    update solicitacao set em_compra_na_criacao = (fn_itens_faltando(s) <> '[]'::jsonb) where id = s.id;
+  end if;
+  return null;
+end $$;
+drop trigger if exists solicitacao_item_em_compra on solicitacao_item;
+create trigger solicitacao_item_em_compra after insert on solicitacao_item
+  for each row execute function fn_marcar_em_compra();
+
+-- Aceitar (enviar para preparação): recusa enquanto faltar saldo.
+create or replace function public.aceitar_solicitacao(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_resp integer;
+begin
+  if fn_perfil()::text not in ('admin','operador') or fn_perfil() is null then
+    raise exception 'Só administrador e operador aceitam solicitações' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text <> 'aberta' then raise exception 'Só dá para aceitar solicitação aberta'; end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de % (%) dá andamento a esta solicitação',
+      case when s.tipo = 'retirar_dedicado' then 'destino' else 'origem' end,
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+  if fn_itens_faltando(s) <> '[]'::jsonb then
+    raise exception 'Item sem estoque: aguardando compra';
+  end if;
+  update solicitacao set status = 'em_producao', prazo_producao = now() + interval '1 day' where id = p_id;
+end $$;
+
+-- View da tela: + em_compra e itens_faltando (colunas novas no fim); situacao 'em_compra' enquanto faltar.
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s)) and fn_itens_faltando(s) = '[]'::jsonb) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+revoke execute on function public.fn_marcar_em_compra() from public, anon, authenticated;
+revoke execute on function public.fn_itens_faltando(solicitacao) from public, anon;
+grant execute on function public.fn_itens_faltando(solicitacao), public.aceitar_solicitacao(bigint) to authenticated;
+
+
+
+-- ============================================================ Responsável da solicitação (atualizar_responsavel.sql)
+-- Solicitação: responsável. Quem aceita vira o responsável; o administrador pode trocar (definir_responsavel).
+-- Rode uma vez depois de atualizar_solicitacoes_compra.sql. Idempotente.
+-- As já aceitas antes deste arquivo ficam sem responsável: o banco não guardava quem aceitou.
+
+alter table solicitacao add column if not exists responsavel_id uuid references usuario(id);
+
+-- Nome do usuário para a view (quem vê a solicitação nem sempre pode ler a tabela usuario).
+create or replace function public.fn_nome_usuario(p_id uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select nome from usuario where id = p_id
+$$;
+
+-- Aceitar: igual à de atualizar_solicitacoes_compra.sql, mais o responsável = quem aceitou.
+create or replace function public.aceitar_solicitacao(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_resp integer;
+begin
+  if fn_perfil()::text not in ('admin','operador') or fn_perfil() is null then
+    raise exception 'Só administrador e operador aceitam solicitações' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text <> 'aberta' then raise exception 'Só dá para aceitar solicitação aberta'; end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de % (%) dá andamento a esta solicitação',
+      case when s.tipo = 'retirar_dedicado' then 'destino' else 'origem' end,
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+  if fn_itens_faltando(s) <> '[]'::jsonb then
+    raise exception 'Item sem estoque: aguardando compra';
+  end if;
+  update solicitacao set status = 'em_producao', prazo_producao = now() + interval '1 day', responsavel_id = auth.uid()
+   where id = p_id;
+end $$;
+
+-- Troca o responsável (só administrador). Usuário ativo e que não seja técnico; solicitação aberta ou em produção.
+-- Fica na auditoria (tabela solicitacao, ação RESPONSAVEL).
+create or replace function public.definir_responsavel(p_solicitacao bigint, p_usuario uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; u usuario;
+begin
+  if fn_perfil() is null or fn_perfil()::text <> 'admin' then
+    raise exception 'Só o administrador troca o responsável' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text not in ('aberta','em_producao') then raise exception 'Solicitação já encerrada'; end if;
+  select * into u from usuario where id = p_usuario;
+  if not found or not u.ativo then raise exception 'Escolha um usuário ativo'; end if;
+  if u.perfil::text = 'tecnico' then raise exception 'Técnico não pode ser responsável pela solicitação'; end if;
+  if s.responsavel_id is not distinct from p_usuario then return; end if;
+  update solicitacao set responsavel_id = p_usuario where id = p_solicitacao;
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'RESPONSAVEL',
+          jsonb_build_object('responsavel_id', s.responsavel_id), jsonb_build_object('responsavel_id', p_usuario));
+end $$;
+
+-- View da tela: + responsavel_id e responsavel_nome (no fim).
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s)) and fn_itens_faltando(s) = '[]'::jsonb) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+revoke execute on function public.fn_nome_usuario(uuid), public.definir_responsavel(bigint, uuid) from public, anon;
+grant execute on function public.fn_nome_usuario(uuid), public.definir_responsavel(bigint, uuid),
+  public.aceitar_solicitacao(bigint) to authenticated;
+
+
+
+-- ============================================================ Ajustes 4 (atualizar_ajustes4.sql)
+-- Ajustes 4: finalizado por / cancelado por na solicitação; fim do fluxo de transferência no app.
+-- Rode uma vez depois de atualizar_responsavel.sql. Idempotente.
+--  - solicitacao ganha finalizado_por/finalizado_em (ao atender) e cancelado_por/cancelado_em (ao cancelar),
+--    gravados por trigger em qualquer caminho que mude o status.
+--  - criar_pedido_transferencia e registrar_transferencia deixam de ser liberadas para usuário logado.
+--    As funções ficam (o histórico continua legível); transferências em trânsito e pedidos abertos NÃO são
+--    apagados: o arquivo só mostra a contagem (NOTICE). Elas ainda podem ser confirmadas/atendidas/canceladas.
+
+do $$ declare v_tr integer; v_ped integer; begin
+  select count(*) into v_tr from movimentacao where tipo = 'TRANSFERENCIA' and status::text = 'em_transito';
+  select count(*) into v_ped from solicitacao where tipo = 'transferencia' and status::text in ('aberta','em_producao');
+  raise notice 'Transferências em trânsito: %; pedidos de transferência abertos: % (nada foi apagado)', v_tr, v_ped;
+end $$;
+
+alter table solicitacao add column if not exists finalizado_por uuid references usuario(id);
+alter table solicitacao add column if not exists finalizado_em  timestamptz;
+alter table solicitacao add column if not exists cancelado_por  uuid references usuario(id);
+alter table solicitacao add column if not exists cancelado_em   timestamptz;
+
+create or replace function public.fn_solicitacao_encerrada() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status is distinct from old.status then
+    if new.status::text = 'atendida' then
+      new.finalizado_por := coalesce(new.finalizado_por, auth.uid()); new.finalizado_em := coalesce(new.finalizado_em, now());
+    elsif new.status::text = 'cancelada' then
+      new.cancelado_por := coalesce(new.cancelado_por, auth.uid()); new.cancelado_em := coalesce(new.cancelado_em, now());
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists solicitacao_encerrada on solicitacao;
+create trigger solicitacao_encerrada before update of status on solicitacao
+  for each row execute function fn_solicitacao_encerrada();
+
+-- View da tela: + finalizado/cancelado por (nomes), movimentacao_id e chamado_url (no fim).
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s)) and fn_itens_faltando(s) = '[]'::jsonb) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome,
+       s.finalizado_por,
+       fn_nome_usuario(s.finalizado_por) as finalizado_por_nome,
+       s.finalizado_em,
+       s.cancelado_por,
+       fn_nome_usuario(s.cancelado_por) as cancelado_por_nome,
+       s.cancelado_em,
+       s.movimentacao_id,
+       s.chamado_url
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+-- Transferência sai do app.
+revoke execute on function public.fn_solicitacao_encerrada() from public, anon, authenticated;
+do $$ begin
+  if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is not null then
+    revoke execute on function public.criar_pedido_transferencia(jsonb) from public, anon, authenticated;
+  end if;
+  if to_regprocedure('public.registrar_transferencia(jsonb)') is not null then
+    revoke execute on function public.registrar_transferencia(jsonb) from public, anon, authenticated;
+  end if;
+end $$;
+
+
+
+-- ============================================================ Histórico (atualizar_historico.sql)
+-- Histórico: aceito_em/aceito_por na solicitação, view operacao_linha_tempo (trajeto da operação) e índices por data.
+-- Rode uma vez depois de atualizar_ajustes4.sql. Idempotente.
+
+-- ---------------------------------------------------------------- 1. Aceito em / aceito por
+alter table solicitacao add column if not exists aceito_em  timestamptz;
+alter table solicitacao add column if not exists aceito_por uuid references usuario(id);
+
+-- O trigger de encerramento passa a gravar também o aceite (status -> em_producao).
+create or replace function public.fn_solicitacao_encerrada() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status is distinct from old.status then
+    if new.status::text = 'em_producao' then
+      new.aceito_por := coalesce(new.aceito_por, auth.uid()); new.aceito_em := coalesce(new.aceito_em, now());
+    elsif new.status::text = 'atendida' then
+      new.finalizado_por := coalesce(new.finalizado_por, auth.uid()); new.finalizado_em := coalesce(new.finalizado_em, now());
+    elsif new.status::text = 'cancelada' then
+      new.cancelado_por := coalesce(new.cancelado_por, auth.uid()); new.cancelado_em := coalesce(new.cancelado_em, now());
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- Antigas já aceitas: o aceite gravava prazo_producao = momento do aceite + 1 dia. Quem aceitou: o primeiro
+-- "antes" da troca de responsável na auditoria; sem troca, o responsável atual. Sem dado, fica nulo.
+update solicitacao s set aceito_em = s.prazo_producao - interval '1 day'
+ where s.aceito_em is null and s.prazo_producao is not null and s.status::text in ('em_producao','atendida');
+update solicitacao s set aceito_por = coalesce(
+         (select nullif(a.antes->>'responsavel_id','')::uuid from auditoria a
+           where a.tabela = 'solicitacao' and a.registro_id = s.id::text and a.acao = 'RESPONSAVEL' order by a.em, a.id limit 1),
+         s.responsavel_id)
+ where s.aceito_por is null and s.aceito_em is not null;
+
+-- ---------------------------------------------------------------- 2. Índices por data
+create index if not exists movimentacao_data_idx      on movimentacao (data);
+create index if not exists movimentacao_criado_em_idx on movimentacao (criado_em);
+create index if not exists solicitacao_criado_em_idx  on solicitacao (criado_em);
+create index if not exists solicitacao_movimentacao_idx on solicitacao (movimentacao_id);
+create index if not exists auditoria_registro_idx     on auditoria (tabela, registro_id);
+
+-- ---------------------------------------------------------------- 3. Linha do tempo
+-- Trocas de responsável (a auditoria só o administrador lê; a view chama isto só para solicitações visíveis).
+create or replace function public.fn_trocas_responsavel(p_sol bigint)
+returns table (quando timestamptz, usuario_id uuid, antes uuid, depois uuid)
+language sql stable security definer set search_path = public as $$
+  select a.em, a.usuario_id, nullif(a.antes->>'responsavel_id','')::uuid, nullif(a.depois->>'responsavel_id','')::uuid
+    from auditoria a where a.tabela = 'solicitacao' and a.registro_id = p_sol::text and a.acao = 'RESPONSAVEL'
+$$;
+
+create or replace function public.fn_rotulo_tipo_solicitacao(p text) returns text
+language sql immutable set search_path = public as $$
+  select case p when 'envio_dispositivo' then 'Envio de dispositivo' when 'separacao_retirada' then 'Separação para retirada'
+                when 'enviar_cliente' then 'Enviar ao cliente' when 'enviar_dedicado' then 'Enviar dedicado'
+                when 'retirar_dedicado' then 'Retirar dedicado' when 'transferencia' then 'Pedido de transferência'
+                else 'Solicitação' end
+$$;
+
+create or replace function public.fn_rotulo_movimento(p_tipo text, p_envio_tecnico boolean) returns text
+language sql immutable set search_path = public as $$
+  select case when p_tipo = 'TRANSFERENCIA' and p_envio_tecnico then 'Envio para estoque técnico'
+              else case p_tipo when 'ENTRADA_COMPRA' then 'Entrada (compra)' when 'DEVOLUCAO_CLIENTE' then 'Devolução de cliente'
+                                when 'SAIDA_CLIENTE' then 'Saída para cliente' when 'TRANSFERENCIA' then 'Transferência'
+                                when 'CONSUMO_INTERNO' then 'Consumo interno' when 'DESCARTE' then 'Descarte'
+                                when 'AJUSTE' then 'Ajuste de inventário' when 'TROCA_CHIP' then 'Troca de chip' else p_tipo end end
+$$;
+
+-- Uma linha por evento. Ordene por quando, ordem.
+create or replace view operacao_linha_tempo with (security_invoker = true) as
+  select s.id as solicitacao_id, null::bigint as movimentacao_id, 'aberta'::text as evento, s.criado_em as quando, 1 as ordem,
+         s.tecnico_id as usuario_id, fn_nome_usuario(s.tecnico_id) as usuario_nome,
+         fn_rotulo_tipo_solicitacao(s.tipo) as detalhe,
+         null::text as tipo_movimento, null::text as origem_nome, null::text as destino_nome, null::jsonb as itens
+    from solicitacao s
+  union all
+  select s.id, null, 'em_compra', s.criado_em, 2, null, null, 'Item sem estoque: foi para compra', null, null, null, null
+    from solicitacao s where s.em_compra_na_criacao
+  union all
+  select s.id, null, 'aceita', s.aceito_em, 3, s.aceito_por, fn_nome_usuario(s.aceito_por),
+         'Responsável: ' || coalesce(fn_nome_usuario(s.aceito_por), '?'), null, null, null, null
+    from solicitacao s where s.aceito_em is not null
+  union all
+  select s.id, null, 'responsavel_trocado', t.quando, 4, t.usuario_id, fn_nome_usuario(t.usuario_id),
+         'Responsável: ' || coalesce(fn_nome_usuario(t.antes), '—') || ' → ' || coalesce(fn_nome_usuario(t.depois), '—'),
+         null, null, null, null
+    from solicitacao s cross join lateral fn_trocas_responsavel(s.id) t
+  union all
+  select s.id, m.id, 'movimento', m.criado_em, 5, m.criado_por, fn_nome_usuario(m.criado_por),
+         fn_rotulo_movimento(m.tipo::text, m.tipo::text = 'TRANSFERENCIA' and m.tecnico_id is not null),
+         m.tipo::text, lo.nome, coalesce(ld.nome, (select c.nome || ' - ' || u.nome from unidade_cliente u join cliente c on c.id = u.cliente_id where u.id = m.unidade_id)),
+         (select jsonb_agg(jsonb_build_object('produto_id', i.produto_id, 'nome', p.nome, 'condicao', i.condicao,
+                                              'quantidade', i.quantidade) order by p.nome, i.condicao)
+            from movimentacao_item i join produto p on p.id = i.produto_id where i.movimentacao_id = m.id)
+    from movimentacao m
+    left join solicitacao s on s.movimentacao_id = m.id
+    left join local lo on lo.id = m.local_origem_id
+    left join local ld on ld.id = m.local_destino_id
+  union all
+  select s.id, null, 'finalizada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Finalizado por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?')
+           || case when s.responsavel_id is not null and s.finalizado_por is distinct from s.responsavel_id
+                   then ' (responsável: ' || coalesce(fn_nome_usuario(s.responsavel_id), '?') || ')' else '' end,
+         null, null, null, null
+    from solicitacao s where s.finalizado_em is not null
+  union all
+  select s.id, null, 'cancelada', s.cancelado_em, 6, s.cancelado_por, fn_nome_usuario(s.cancelado_por),
+         'Cancelado por ' || coalesce(fn_nome_usuario(s.cancelado_por), '?'), null, null, null, null
+    from solicitacao s where s.cancelado_em is not null;
+revoke all on operacao_linha_tempo from public, anon, authenticated;
+grant select on operacao_linha_tempo to authenticated;
+
+-- ---------------------------------------------------------------- 4. solicitacao_acoes: + aceite, SLA, unidade, criação (no fim)
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s)) and fn_itens_faltando(s) = '[]'::jsonb) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome,
+       s.finalizado_por,
+       fn_nome_usuario(s.finalizado_por) as finalizado_por_nome,
+       s.finalizado_em,
+       s.cancelado_por,
+       fn_nome_usuario(s.cancelado_por) as cancelado_por_nome,
+       s.cancelado_em,
+       s.movimentacao_id,
+       s.chamado_url,
+       s.aceito_em,
+       s.aceito_por,
+       fn_nome_usuario(s.aceito_por) as aceito_por_nome,
+       s.sla_dias,
+       s.sla_data,
+       s.unidade_id,
+       s.criado_em,
+       fn_nome_usuario(s.tecnico_id) as criado_por_nome
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+-- ---------------------------------------------------------------- Permissões
+revoke execute on function public.fn_trocas_responsavel(bigint), public.fn_rotulo_tipo_solicitacao(text),
+  public.fn_rotulo_movimento(text, boolean) from public, anon;
+grant execute on function public.fn_trocas_responsavel(bigint), public.fn_rotulo_tipo_solicitacao(text),
+  public.fn_rotulo_movimento(text, boolean) to authenticated;
+
+
+
+-- ============================================================ Ajustes 5 (atualizar_ajustes5.sql)
+-- Ajustes 5: modo de envio só Correios ou Retirada pelo técnico; estoque único (SBC sai se estiver zerado);
+-- encerrar envio de dispositivo exige código de rastreio e endereço.
+-- Rode uma vez depois de atualizar_historico.sql. Idempotente.
+
+-- ---------------------------------------------------------------- 1. Modo de envio
+-- O enum continua com os valores antigos (histórico). Movimento novo só aceita correios ou tecnico
+-- ("Retirada pelo técnico"). Exceção interna: a separação para técnico sem cadastro grava 'retirada'
+-- (atender_solicitacao marca a transação com estoque.modo_interno = 'on').
+create or replace function public.fn_validar_modo_envio() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.modo_envio is not null and new.modo_envio::text not in ('correios','tecnico')
+     and coalesce(current_setting('estoque.modo_interno', true), '') <> 'on' then
+    raise exception 'Modo de envio inválido: use Correios ou Retirada pelo técnico';
+  end if;
+  return new;
+end $$;
+drop trigger if exists movimentacao_modo_envio on movimentacao;
+create trigger movimentacao_modo_envio before insert on movimentacao
+  for each row execute function fn_validar_modo_envio();
+
+-- ---------------------------------------------------------------- 2. Estoque único: São Bernardo
+do $$
+declare
+  v_sbc integer; v_nl integer; v_livre bigint; v_ded bigint; v_usu text; v_base text; v_sol integer; v_tr integer;
+begin
+  select id into v_sbc from local where tipo = 'estoque' and nome like 'São Bernardo%' order by id limit 1;
+  select id into v_nl  from local where tipo = 'estoque' and nome = 'Nova Lima';
+  if v_sbc is null then raise notice 'SBC: não encontrado'; return; end if;
+
+  select coalesce(sum(delta) filter (where reservado_unidade_id is null), 0),
+         coalesce(sum(delta) filter (where reservado_unidade_id is not null), 0)
+    into v_livre, v_ded from efeito_estoque where local_id = v_sbc;
+  select string_agg(u.nome, ', ' order by u.nome) into v_usu
+    from usuario_local ul join usuario u on u.id = ul.usuario_id where ul.local_id = v_sbc;
+  select string_agg(nome, ', ' order by nome) into v_base from local where base_id = v_sbc;
+  select count(*) into v_sol from solicitacao
+   where status::text in ('aberta','em_producao') and (origem_id = v_sbc or destino_id = v_sbc);
+  select count(*) into v_tr from movimentacao
+   where status::text = 'em_transito' and (local_origem_id = v_sbc or local_destino_id = v_sbc);
+
+  raise notice 'SBC: saldo livre %, dedicado %; usuários com estoque SBC: %; carros com base SBC: %; solicitações abertas com SBC: %; transferências em trânsito com SBC: %',
+    v_livre, v_ded, coalesce(v_usu, 'nenhum'), coalesce(v_base, 'nenhum'), v_sol, v_tr;
+
+  if v_livre <> 0 or v_ded <> 0 or v_sol > 0 or v_tr > 0 then
+    raise notice 'SBC NÃO foi desativado (tem saldo ou pendência): decidir antes de rodar de novo';
+    return;
+  end if;
+  if v_nl is null then raise exception 'Estoque Nova Lima não encontrado'; end if;
+
+  insert into usuario_local (usuario_id, local_id)
+  select ul.usuario_id, v_nl from usuario_local ul
+   where ul.local_id = v_sbc
+     and not exists (select 1 from usuario_local x where x.usuario_id = ul.usuario_id and x.local_id = v_nl);
+  delete from usuario_local where local_id = v_sbc;
+  update local set base_id = v_nl where base_id = v_sbc;
+  update local set ativo = false where id = v_sbc and ativo;
+  raise notice 'SBC desativado; usuários e carros passaram para Nova Lima';
+end $$;
+
+-- ---------------------------------------------------------------- 3. atender_solicitacao
+-- envio_dispositivo:  {codigo_rastreio (obrigatório), modo_envio? (padrão correios), tecnico_id?, data?, observacao?, chips?,
+--                      e, se a solicitação está com endereço indefinido: envio_remetente, envio_cep, envio_rua,
+--                      envio_numero, envio_complemento?, envio_bairro?, envio_cidade, envio_uf} -> SAIDA_CLIENTE
+-- separacao_retirada: {data?, observacao?, chips?} -> cadastrado: ENVIO_TECNICO (modo tecnico) para o carro;
+--                     sem cadastro: SAIDA_CLIENTE (modo retirada, interno) com o nome na observação.
+create or replace function public.atender_solicitacao(p_id bigint, p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  s solicitacao; v_mov bigint; v_itens jsonb; v_resp integer; v_un integer; v_ded jsonb; v_falta text;
+  v_obs text := coalesce(nullif(p->>'observacao',''), null);
+  v_rastreio text := nullif(btrim(p->>'codigo_rastreio'), '');
+begin
+  if fn_perfil()::text not in ('admin','operador') or fn_perfil() is null then
+    raise exception 'Só administrador e operador atendem solicitações' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text not in ('aberta','em_producao') then raise exception 'Solicitação já encerrada'; end if;
+  if s.tipo <> 'legado' and s.status::text <> 'em_producao' then
+    raise exception 'Aceite a solicitação antes de atender';
+  end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de % (%) dá andamento a esta solicitação',
+      case when s.tipo = 'retirar_dedicado' then 'destino' else 'origem' end,
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+
+  -- Envio de dispositivo: rastreio e endereço completos para encerrar.
+  if s.tipo = 'envio_dispositivo' then
+    if v_rastreio is null then raise exception 'Informe o código de rastreio'; end if;
+    if coalesce(s.endereco_indefinido, false) then
+      update solicitacao set
+        endereco_indefinido = false,
+        envio_remetente = nullif(btrim(p->>'envio_remetente'), ''), envio_cep = nullif(btrim(p->>'envio_cep'), ''),
+        envio_rua = nullif(btrim(p->>'envio_rua'), ''), envio_numero = nullif(btrim(p->>'envio_numero'), ''),
+        envio_complemento = nullif(btrim(p->>'envio_complemento'), ''), envio_bairro = nullif(btrim(p->>'envio_bairro'), ''),
+        envio_cidade = nullif(btrim(p->>'envio_cidade'), ''), envio_uf = upper(nullif(btrim(p->>'envio_uf'), ''))
+       where id = p_id
+      returning * into s;
+    end if;
+    select string_agg(r, ', ') into v_falta from (values
+      ('remetente', s.envio_remetente), ('CEP', s.envio_cep), ('rua', s.envio_rua), ('número', s.envio_numero),
+      ('cidade', s.envio_cidade), ('UF', s.envio_uf)) as c(r, v)
+     where c.v is null;
+    if v_falta is not null then raise exception 'Preencha o endereço de entrega (%) para encerrar o envio', v_falta; end if;
+  end if;
+
+  if s.tipo = 'legado' then
+    if s.origem_id is null or s.destino_id is null then raise exception 'Pedido sem origem ou destino'; end if;
+    select jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', reservar_para_unidade_id,
+                                        'reservado_unidade_id', reservado_unidade_id,
+                                        'condicao', coalesce(p->'chips'->>(id::text),
+                                                             p->'chips'->>(produto_id::text || '|' || coalesce(reservar_para_unidade_id::text, '')),
+                                                             condicao::text, 'novo')))
+      into v_itens from solicitacao_item where solicitacao_id = p_id;
+    v_mov := criar_transferencia(p || jsonb_build_object('origem_id', s.origem_id, 'destino_id', s.destino_id, 'itens', v_itens));
+
+  else
+    select coalesce(jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', case when s.tipo = 'retirar_dedicado' then s.unidade_id
+                                                                         else reservar_para_unidade_id end,
+                                        'condicao', coalesce(p->'chips'->>(id::text), condicao::text, 'novo'))), '[]'::jsonb)
+      into v_itens from solicitacao_item where solicitacao_id = p_id;
+
+    if s.tipo = 'transferencia' then
+      for v_un in select unidade_id from solicitacao_dedicado where solicitacao_id = p_id order by unidade_id loop
+        v_ded := fn_itens_dedicado(s.origem_id, v_un);
+        if v_ded = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(v_un), (select nome from local where id = s.origem_id);
+        end if;
+        v_itens := v_itens || v_ded;
+      end loop;
+      if nullif(p->>'modo_envio','') is null then raise exception 'Informe o meio de envio'; end if;
+      v_mov := criar_transferencia(jsonb_build_object(
+        'origem_id', s.origem_id, 'destino_id', s.destino_id, 'data', p->>'data', 'modo_envio', p->>'modo_envio',
+        'codigo_rastreio', p->>'codigo_rastreio', 'prazo_chegada', p->>'prazo_chegada',
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      update movimentacao set chamado_url = s.chamado_url where id = v_mov;
+
+    elsif s.tipo = 'separacao_retirada' and s.retirada_tecnico_id is not null then
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'ENVIO_TECNICO', 'local_id', s.origem_id, 'tecnico_id', s.retirada_tecnico_id, 'modo_envio', 'tecnico',
+        'data', p->>'data', 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    elsif s.tipo = 'separacao_retirada' then
+      perform set_config('estoque.modo_interno', 'on', true);
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'modo_envio', 'retirada', 'finalidade', s.finalidade, 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', 'Retirado por: ' || s.retirada_tecnico_nome || ' (técnico sem cadastro)', s.observacao, v_obs),
+        'itens', v_itens));
+      perform set_config('estoque.modo_interno', '', true);
+
+    elsif s.tipo in ('enviar_cliente','enviar_dedicado','envio_dispositivo') then
+      if s.tipo = 'enviar_dedicado' then
+        v_itens := fn_itens_dedicado(s.origem_id, s.unidade_id);
+        if v_itens = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(s.unidade_id), (select nome from local where id = s.origem_id);
+        end if;
+      end if;
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'modo_envio', case when s.tipo = 'envio_dispositivo' then coalesce(nullif(p->>'modo_envio',''), 'correios') else p->>'modo_envio' end,
+        'tecnico_id', p->>'tecnico_id', 'codigo_rastreio', p->>'codigo_rastreio',
+        'finalidade', case when s.tipo = 'envio_dispositivo' then s.finalidade end,
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    else  -- retirar_dedicado: o material chegou ao destino; entra como devolução já dedicada à unidade
+      perform set_config('estoque.retirar_dedicado', 'on', true);
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'DEVOLUCAO_CLIENTE', 'local_id', s.destino_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      perform set_config('estoque.retirar_dedicado', '', true);
+    end if;
+  end if;
+
+  update solicitacao set status = 'atendida', movimentacao_id = v_mov where id = p_id;
+  return v_mov;
+end $$;
+
+-- ---------------------------------------------------------------- 4. Views: + codigo_rastreio (no fim)
+create or replace view operacao_linha_tempo with (security_invoker = true) as
+  select s.id as solicitacao_id, null::bigint as movimentacao_id, 'aberta'::text as evento, s.criado_em as quando, 1 as ordem,
+         s.tecnico_id as usuario_id, fn_nome_usuario(s.tecnico_id) as usuario_nome,
+         fn_rotulo_tipo_solicitacao(s.tipo) as detalhe,
+         null::text as tipo_movimento, null::text as origem_nome, null::text as destino_nome, null::jsonb as itens, null::text as codigo_rastreio
+    from solicitacao s
+  union all
+  select s.id, null, 'em_compra', s.criado_em, 2, null, null, 'Item sem estoque: foi para compra', null, null, null, null, null
+    from solicitacao s where s.em_compra_na_criacao
+  union all
+  select s.id, null, 'aceita', s.aceito_em, 3, s.aceito_por, fn_nome_usuario(s.aceito_por),
+         'Responsável: ' || coalesce(fn_nome_usuario(s.aceito_por), '?'), null, null, null, null, null
+    from solicitacao s where s.aceito_em is not null
+  union all
+  select s.id, null, 'responsavel_trocado', t.quando, 4, t.usuario_id, fn_nome_usuario(t.usuario_id),
+         'Responsável: ' || coalesce(fn_nome_usuario(t.antes), '—') || ' → ' || coalesce(fn_nome_usuario(t.depois), '—'),
+         null, null, null, null, null
+    from solicitacao s cross join lateral fn_trocas_responsavel(s.id) t
+  union all
+  select s.id, m.id, 'movimento', m.criado_em, 5, m.criado_por, fn_nome_usuario(m.criado_por),
+         fn_rotulo_movimento(m.tipo::text, m.tipo::text = 'TRANSFERENCIA' and m.tecnico_id is not null),
+         m.tipo::text, lo.nome, coalesce(ld.nome, (select c.nome || ' - ' || u.nome from unidade_cliente u join cliente c on c.id = u.cliente_id where u.id = m.unidade_id)),
+         (select jsonb_agg(jsonb_build_object('produto_id', i.produto_id, 'nome', p.nome, 'condicao', i.condicao,
+                                              'quantidade', i.quantidade) order by p.nome, i.condicao)
+            from movimentacao_item i join produto p on p.id = i.produto_id where i.movimentacao_id = m.id),
+         m.codigo_rastreio
+    from movimentacao m
+    left join solicitacao s on s.movimentacao_id = m.id
+    left join local lo on lo.id = m.local_origem_id
+    left join local ld on ld.id = m.local_destino_id
+  union all
+  select s.id, null, 'finalizada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Finalizado por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?')
+           || case when s.responsavel_id is not null and s.finalizado_por is distinct from s.responsavel_id
+                   then ' (responsável: ' || coalesce(fn_nome_usuario(s.responsavel_id), '?') || ')' else '' end,
+         null, null, null, null, null
+    from solicitacao s where s.finalizado_em is not null
+  union all
+  select s.id, null, 'cancelada', s.cancelado_em, 6, s.cancelado_por, fn_nome_usuario(s.cancelado_por),
+         'Cancelado por ' || coalesce(fn_nome_usuario(s.cancelado_por), '?'), null, null, null, null, null
+    from solicitacao s where s.cancelado_em is not null;
+revoke all on operacao_linha_tempo from public, anon, authenticated;
+grant select on operacao_linha_tempo to authenticated;
+
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s)) and fn_itens_faltando(s) = '[]'::jsonb) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome,
+       s.finalizado_por,
+       fn_nome_usuario(s.finalizado_por) as finalizado_por_nome,
+       s.finalizado_em,
+       s.cancelado_por,
+       fn_nome_usuario(s.cancelado_por) as cancelado_por_nome,
+       s.cancelado_em,
+       s.movimentacao_id,
+       s.chamado_url,
+       s.aceito_em,
+       s.aceito_por,
+       fn_nome_usuario(s.aceito_por) as aceito_por_nome,
+       s.sla_dias,
+       s.sla_data,
+       s.unidade_id,
+       s.criado_em,
+       fn_nome_usuario(s.tecnico_id) as criado_por_nome,
+       (select m.codigo_rastreio from movimentacao m where m.id = s.movimentacao_id) as codigo_rastreio
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+revoke execute on function public.fn_validar_modo_envio() from public, anon, authenticated;
+grant execute on function public.atender_solicitacao(bigint, jsonb) to authenticated;
+

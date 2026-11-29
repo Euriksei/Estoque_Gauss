@@ -6,6 +6,10 @@
 --                (o app não chama mais: transferência é pedido).
 --  t_criar_solicitacao_antiga: cópia da criar_solicitacao antiga, para criar pedidos 'legado' como os que já existem.
 create function public.t_transferir(p jsonb) returns bigint language sql security definer set search_path = public as $t$ select criar_transferencia(p) $t$;
+-- t_criar_pedido_transferencia / t_registrar_transferencia: as RPCs de transferência saíram do app (ajustes 4);
+--   estas chamam as originais como o usuário logado, para seguir testando as regras delas.
+create function public.t_criar_pedido_transferencia(p jsonb) returns bigint language sql security definer set search_path = public as $t$ select criar_pedido_transferencia(p) $t$;
+create function public.t_registrar_transferencia(p jsonb) returns bigint language sql security definer set search_path = public as $t$ select registrar_transferencia(p) $t$;
 create or replace function public.t_criar_solicitacao_antiga(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare v_id bigint; it jsonb; v_perfil text := fn_perfil()::text; v_dest integer; v_orig integer;
@@ -53,6 +57,64 @@ begin
     values (v_id, (it->>'produto_id')::int, (it->>'quantidade')::int,
             nullif(it->>'reservar_para_unidade_id','')::int, nullif(it->>'reservado_unidade_id','')::int);
   end loop;
+  return v_id;
+end $$;
+-- t_criar_solicitacao_v1: a criar_solicitacao de antes da v2 (enviar_cliente, enviar_dedicado, retirar_dedicado), para criar
+--   pedidos dos tipos antigos que ainda existem no banco.
+create or replace function public.t_criar_solicitacao_v1(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_tipo text := nullif(p->>'tipo',''); v_un integer := nullif(p->>'unidade_id','')::int;
+  v_orig integer; v_dest integer; v_id bigint;
+  v_n integer := coalesce(jsonb_array_length(nullif(p->'itens','null'::jsonb)), 0);
+  v_chamado text := nullif(btrim(p->>'chamado_url'), '');
+  v_fin text := lower(nullif(btrim(p->>'finalidade'), ''));
+begin
+  if fn_perfil() is null or fn_perfil()::text not in ('agendamento','admin') then
+    raise exception 'Só o agendamento e o administrador criam solicitação (transferência entre estoques é pedido de transferência)' using errcode = '42501';
+  end if;
+  if v_tipo is null or v_tipo not in ('enviar_cliente','enviar_dedicado','retirar_dedicado') then
+    raise exception 'Tipo de solicitação inválido: use enviar_cliente, enviar_dedicado ou retirar_dedicado';
+  end if;
+  if v_un is null or not exists (select 1 from unidade_cliente where id = v_un) then raise exception 'Informe o cliente'; end if;
+
+  if v_tipo in ('enviar_cliente','enviar_dedicado') then
+    v_orig := nullif(p->>'origem_id','')::int;
+    if v_orig is null or not exists (select 1 from local where id = v_orig and tipo = 'estoque') then
+      raise exception 'Informe o estoque de onde sai';
+    end if;
+  else
+    v_dest := nullif(p->>'destino_id','')::int;
+    if v_dest is null or not exists (select 1 from local where id = v_dest and tipo = 'estoque') then
+      raise exception 'Informe o estoque para onde vai';
+    end if;
+  end if;
+  if v_tipo = 'enviar_dedicado' then
+    if v_n > 0 then raise exception 'Enviar dedicado leva o dedicado inteiro: não informe itens'; end if;
+    if fn_itens_dedicado(v_orig, v_un) = '[]'::jsonb then
+      raise exception 'Não há estoque dedicado de % em %', fn_nome_unidade(v_un), (select nome from local where id = v_orig);
+    end if;
+  elsif v_n = 0 then
+    raise exception 'Informe ao menos um item';
+  end if;
+  -- Enviar e retirar dedicado exigem o link do chamado (Jira); nos outros tipos ele é opcional.
+  if v_tipo in ('enviar_dedicado','retirar_dedicado') then
+    if v_chamado is null then
+      raise exception 'Informe o link do chamado: é obrigatório para enviar e retirar dedicado';
+    end if;
+    if v_chamado !~* '^https?://' then
+      raise exception 'O link do chamado deve começar com http:// ou https://';
+    end if;
+  end if;
+
+  if v_fin is null or v_fin not in ('mobilizacao','manutencao') then
+    raise exception 'Informe a finalidade: mobilizacao ou manutencao';
+  end if;
+
+  insert into solicitacao (tipo, tecnico_id, origem_id, destino_id, unidade_id, chamado_url, observacao, finalidade)
+  values (v_tipo, auth.uid(), v_orig, v_dest, v_un, v_chamado, nullif(p->>'observacao',''), v_fin)
+  returning id into v_id;
+  perform fn_gravar_itens_pedido(v_id, p->'itens', false);
   return v_id;
 end $$;
 grant execute on function public.t_transferir(jsonb), public.t_criar_solicitacao_antiga(jsonb) to authenticated;
@@ -145,7 +207,7 @@ select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','loc
 \echo '--- devolução com modo técnico sem o técnico que entregou (deve falhar)'
 select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','tecnico','local_id',nl,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',fmc,'quantidade',1)))) from ids;
 \echo '--- devolução criando dedicado (Dedicado para) (deve falhar: dedicado não nasce mais por devolução)'
-select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','retirada','local_id',nl,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',chi,'quantidade',10,'reservar_para_unidade_id',u2)))) from ids;
+select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','correios','local_id',nl,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',chi,'quantidade',10,'reservar_para_unidade_id',u2)))) from ids;
 \set ON_ERROR_STOP on
 \echo '--- devolução com modo técnico e técnico Ze PJ (ok); dedicado da Mineração nasce por ajuste'
 select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','tecnico','tecnico_id',(select id from tecnico where nome='Ze PJ'),'local_id',nl,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',fmc,'quantidade',1)))) is not null from ids;
@@ -462,25 +524,25 @@ select coalesce(sum(quantidade),0) as bz_nl_antes from saldo where local_id=(sel
 \echo '--- pedido de transferência: consulta, técnico e agendamento não criam (devem falhar)'
 \set ON_ERROR_STOP off
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000d1',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \echo '--- não existe mais envio direto: criar_transferencia pela API (deve falhar: permissão negada)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 select criar_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \echo '--- pedido com item tirado do dedicado direto (deve falhar: use dedicados)'
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservado_unidade_id',u2)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservado_unidade_id',u2)))) from ids;
 \echo '--- pedido levando dedicado que não existe na origem (deve falhar)'
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'dedicados',jsonb_build_array(u1))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'dedicados',jsonb_build_array(u1))) from ids;
 \echo '--- pedido sem itens (deve falhar)'
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc)) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc)) from ids;
 \set ON_ERROR_STOP on
 
 \echo '--- Op SBC cria pedido de Nova Lima para o carro do técnico (qualquer origem), com chamado Jira'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'chamado_url','https://jira.exemplo/browse/OPS-1','observacao','urgente',
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',car,'chamado_url','https://jira.exemplo/browse/OPS-1','observacao','urgente',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',3), jsonb_build_object('produto_id',fmc,'quantidade',2)))) as pt1 from ids \gset
 select id as pt1_fmc from solicitacao_item where solicitacao_id=:pt1 and produto_id=(select fmc from ids) \gset
 select 'pt1: tipo=' || tipo || ' status=' || status::text || ' chamado=' || chamado_url from solicitacao where id=:pt1;
@@ -523,23 +585,23 @@ select 'recebido: situacao=' || (select situacao from solicitacao_acoes where id
 
 \echo '--- pedido com dedicado: Op NL pede levar o dedicado da Mineração (inteiro) do NL para o SBC'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'dedicados',jsonb_build_array(u2))) as pt2 from ids \gset
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'dedicados',jsonb_build_array(u2))) as pt2 from ids \gset
 select aceitar_solicitacao(:pt2);
-select atender_solicitacao(:pt2, '{"modo_envio":"transportadora"}'::jsonb) as mv2 \gset
+select atender_solicitacao(:pt2, '{"modo_envio":"correios"}'::jsonb) as mv2 \gset
 select 'itens enviados do dedicado=' || (select count(*) || ' linhas, ' || sum(quantidade) || ' unidades' from movimentacao_item where movimentacao_id=:mv2) || ' NL dedicado Mineração=' || coalesce((select sum(quantidade) from saldo where local_id=nl and reservado_unidade_id=u2),0) from ids;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 select confirmar_recebimento(:mv2);
 select 'SBC dedicado Mineração=' || (select sum(quantidade) from saldo where local_id=sbc and reservado_unidade_id=u2) from ids;
 \echo '--- pedido com Dedicado para: 1 Buzzer livre do NL chega ao SBC dedicado ao Ouro Branco'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservar_para_unidade_id',u1)))) as pt3 from ids \gset
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservar_para_unidade_id',u1)))) as pt3 from ids \gset
 select aceitar_solicitacao(:pt3);
 select atender_solicitacao(:pt3, '{"modo_envio":"correios"}'::jsonb) as mv3 \gset
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 select confirmar_recebimento(:mv3);
 select 'SBC dedicado Ouro Branco (Buzzer)=' || (select sum(quantidade) from saldo where local_id=sbc and reservado_unidade_id=u1 and produto_id=:bz) from ids;
 \echo '--- cancelar: só o administrador ou o operador da ORIGEM cancelam pedido aberto ou em produção'
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pt4 from ids \gset
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pt4 from ids \gset
 select 'Op SBC (criou, mas a origem é NL) na view: pode_cancelar=' || pode_cancelar from solicitacao_acoes where id=:pt4;
 \set ON_ERROR_STOP off
 \echo '--- Op SBC cancela pedido aberto com origem no NL, mesmo tendo criado (deve falhar)'
@@ -549,7 +611,7 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1'
 select 'Op NL (origem) na view: pode_cancelar=' || pode_cancelar from solicitacao_acoes where id=:pt4;
 select cancelar_solicitacao(:pt4);
 select 'pt4 cancelado pelo operador da origem: ' || (select situacao from solicitacao_acoes where id=:pt4);
-select criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pt5 from ids \gset
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',nl,'destino_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pt5 from ids \gset
 select aceitar_solicitacao(:pt5);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 \set ON_ERROR_STOP off
@@ -561,7 +623,7 @@ select cancelar_solicitacao(:pt5);
 select 'pt5 em produção cancelado pelo admin: ' || (select situacao from solicitacao_acoes where id=:pt5);
 \echo '--- retirar dedicado: quem cancela é o operador do DESTINO'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',sbc,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-10','itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as s5 from ids \gset
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',sbc,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-10','itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as s5 from ids \gset
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 \set ON_ERROR_STOP off
 \echo '--- Op NL cancela retirada com destino no SBC (deve falhar)'
@@ -574,22 +636,22 @@ select 's5 cancelada pelo operador do destino: ' || (select situacao from solici
 \echo '--- solicitação: operador, técnico e consulta não criam (devem falhar; o administrador cria, ver cenário 23)'
 \set ON_ERROR_STOP off
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false) \gset
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000d1',false) \gset
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \echo '--- agendamento: tipo antigo (estoque -> técnico) não existe mais (deve falhar)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
 select criar_solicitacao(jsonb_build_object('finalidade','manutencao','destino_id',car,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \echo '--- agendamento sem cliente (deve falhar)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \echo '--- agendamento pede item de dedicado ou cria dedicado em enviar_cliente (devem falhar: só livre)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservado_unidade_id',u2)))) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservar_para_unidade_id',u1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservado_unidade_id',u2)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1,'reservar_para_unidade_id',u1)))) from ids;
 \set ON_ERROR_STOP on
 \echo '--- agendamento: enviar ao cliente Ouro Branco 2 Buzzer e 1 FMC 650 do NL (chip escolhido no atendimento)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-7',
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',nl,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-7',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',2), jsonb_build_object('produto_id',fmc,'quantidade',1)))) as s1 from ids \gset
 select id as s1_fmc from solicitacao_item where solicitacao_id=:s1 and produto_id=(select fmc from ids) \gset
 \set ON_ERROR_STOP off
@@ -619,17 +681,17 @@ select 'saída: ' || m.tipo::text || ' modo=' || m.modo_envio::text || ' técnic
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
 \set ON_ERROR_STOP off
 \echo '--- enviar_dedicado com itens (deve falhar) e sem dedicado na origem (deve falhar)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',nl,'unidade_id',u2)) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',nl,'unidade_id',u2)) from ids;
 \echo '--- enviar dedicado sem link do chamado, com link em branco e com link sem http (devem falhar)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2)) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','   ')) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','jira.exemplo/browse/AG-8')) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2)) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','   ')) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','jira.exemplo/browse/AG-8')) from ids;
 \echo '--- retirar dedicado sem link do chamado e com link ftp (devem falhar)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'chamado_url','ftp://jira.exemplo/AG-9','itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'chamado_url','ftp://jira.exemplo/AG-9','itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \set ON_ERROR_STOP on
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','https://jira.exemplo/browse/AG-8')) as s2 from ids \gset
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_dedicado','origem_id',sbc,'unidade_id',u2,'chamado_url','https://jira.exemplo/browse/AG-8')) as s2 from ids \gset
 select 's2 chamado=' || chamado_url from solicitacao where id=:s2;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 select aceitar_solicitacao(:s2);
@@ -638,7 +700,7 @@ select 'saída do dedicado: ' || (select count(*) || ' linhas, ' || sum(quantida
 
 \echo '--- retirar dedicado: agendamento pede buscar no Ouro Branco 2 FMC 650 Vivo e 1 Buzzer para o NL'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-9','itens',jsonb_build_array(
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','retirar_dedicado','destino_id',nl,'unidade_id',u1,'chamado_url','https://jira.exemplo/browse/AG-9','itens',jsonb_build_array(
   jsonb_build_object('produto_id',fmc,'quantidade',2,'condicao','vivo'), jsonb_build_object('produto_id',:bz,'quantidade',1)))) as s3 from ids \gset
 \set ON_ERROR_STOP off
 \echo '--- Op SBC aceita retirada com destino no NL (deve falhar); Op NL registra a chegada antes de aceitar (deve falhar)'
@@ -655,7 +717,7 @@ select 'chegada: ' || m.tipo::text || ' no ' || l.nome || ' itens dedicados a ' 
 \echo '--- agendamento cancela solicitação ainda aberta (quem criou pode)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
 \echo '--- enviar ao cliente sem link do chamado continua valendo (chamado opcional)'
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as s4 from ids \gset
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as s4 from ids \gset
 select cancelar_solicitacao(:s4);
 select 's4: ' || (select situacao from solicitacao_acoes where id=:s4);
 \echo '--- pedidos antigos continuam com tipo legado; nenhum saldo negativo'
@@ -705,7 +767,7 @@ select registrar_movimentacao(jsonb_build_object('tipo','CONSUMO_INTERNO','local
 \echo '--- como operador NL: aceitar pedido com origem no SBC (deve falhar)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 \set ON_ERROR_STOP on
-select criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pv1 from ids \gset
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as pv1 from ids \gset
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 \set ON_ERROR_STOP off
 select aceitar_solicitacao(:pv1);
@@ -720,12 +782,12 @@ select 'criado_por é o admin real: ' || (criado_por = '00000000-0000-0000-0000-
 \echo '--- admin vê como agendamento do SBC: cria solicitação, não registra nem cria pedido'
 select definir_visualizacao(jsonb_build_object('perfil','agendamento','local_id',(select sbc from ids)));
 select 'como agendamento: perfil=' || perfil || ' local=' || local_nome from minha_visualizacao;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as sv1 from ids \gset
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) as sv1 from ids \gset
 select 'solicitação criada pelo admin real: ' || (tecnico_id = '00000000-0000-0000-0000-00000000000a') || ' tipo=' || tipo from solicitacao where id=:sv1;
 \set ON_ERROR_STOP off
 \echo '--- como agendamento: registrar e criar pedido de transferência (devem falhar)'
 select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',sbc,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
-select criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 \set ON_ERROR_STOP on
 
 \echo '--- admin vê como consulta: vê tudo, não escreve'
@@ -734,8 +796,8 @@ select 'como consulta: perfil=' || perfil || ' locais no saldo=' || (select coun
 \set ON_ERROR_STOP off
 \echo '--- como consulta: registrar, criar solicitação, criar pedido e aceitar (devem falhar)'
 select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
-select criar_solicitacao(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
-select criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','manutencao','tipo','enviar_cliente','origem_id',sbc,'unidade_id',u1,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
+select t_criar_pedido_transferencia(jsonb_build_object('origem_id',sbc,'destino_id',nl,'itens',jsonb_build_array(jsonb_build_object('produto_id',:bz,'quantidade',1)))) from ids;
 select aceitar_solicitacao(:pv1);
 \set ON_ERROR_STOP on
 
@@ -796,17 +858,17 @@ select registrar_movimentacao(jsonb_build_object('tipo','AJUSTE','local_id',:n23
 \echo '--- envio para estoque técnico sem modo de envio (deve falhar)'
 select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','local_id',:n23,'tecnico_id',:ze23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2))));
 \echo '--- envio para estoque técnico sem técnico (deve falhar)'
-select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','local_id',:n23,'modo_envio','retirada','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2))));
+select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','local_id',:n23,'modo_envio','tecnico','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2))));
 \set ON_ERROR_STOP on
 \echo '--- envio para estoque técnico ok: entra na hora no estoque do Ze PJ'
-select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','local_id',:n23,'tecnico_id',:ze23,'modo_envio','retirada','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2)))) as env23 \gset
+select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','local_id',:n23,'tecnico_id',:ze23,'modo_envio','tecnico','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2)))) as env23 \gset
 select 'envio técnico: status=' || (select status from movimentacao where id=:env23) || ' Ze cabo rede=' || (select sum(quantidade) from saldo where local_id=:zel23 and produto_id=:cr23);
 \set ON_ERROR_STOP off
 \echo '--- registrar transferência sem modo de envio (deve falhar)'
-select registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',3))));
+select t_registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',3))));
 \set ON_ERROR_STOP on
 \echo '--- registrar transferência ok (em trânsito, com chamado); SBC confirma'
-select registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'modo_envio','transportadora','chamado_url','https://jira/HW-1','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',3)))) as tr23 \gset
+select t_registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'modo_envio','correios','chamado_url','https://jira/HW-1','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',3)))) as tr23 \gset
 select 'transferência: ' || status || ' chamado=' || chamado_url from movimentacao where id=:tr23;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
 select confirmar_recebimento(:tr23);
@@ -815,7 +877,7 @@ select 'SBC cabo rede=' || (select sum(quantidade) from saldo where local_id=:s2
 \set ON_ERROR_STOP off
 \echo '--- técnico registra transferência (deve falhar)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false) \gset
-select registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'modo_envio','correios','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1))));
+select t_registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'modo_envio','correios','itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1))));
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 \echo '--- trocar chips entre módulo (M2M) e DashCAM (Voz e Dados) (deve falhar)'
 select trocar_chips_entre(jsonb_build_object('local_id',:n23,'produto_a_id',:pa23,'chip_a','vivo','produto_b_id',:dc23,'chip_b','novo','quantidade',1));
@@ -829,10 +891,10 @@ select 'FMC130 claro=' || (select sum(quantidade) from saldo where local_id=:n23
        ' ECO5 vivo=' || (select sum(quantidade) from saldo where local_id=:n23 and produto_id=:pb23 and condicao='vivo');
 \set ON_ERROR_STOP off
 \echo '--- admin cria solicitação sem finalidade (deve falhar)'
-select criar_solicitacao(jsonb_build_object('tipo','enviar_cliente','origem_id',:n23,'unidade_id',:u23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1))));
+select t_criar_solicitacao_v1(jsonb_build_object('tipo','enviar_cliente','origem_id',:n23,'unidade_id',:u23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1))));
 \set ON_ERROR_STOP on
 \echo '--- admin cria solicitação (ok) e cancela'
-select criar_solicitacao(jsonb_build_object('finalidade','mobilizacao','tipo','enviar_cliente','origem_id',:n23,'unidade_id',:u23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as sol23 \gset
+select t_criar_solicitacao_v1(jsonb_build_object('finalidade','mobilizacao','tipo','enviar_cliente','origem_id',:n23,'unidade_id',:u23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as sol23 \gset
 select cancelar_solicitacao(:sol23);
 select 'solicitação do admin: ' || status || ' finalidade=' || finalidade from solicitacao where id=:sol23;
 
@@ -931,3 +993,182 @@ select 'saída com kit ok: ' || bool_and(coalesce(d.q,0) - coalesce(a.q,0) = 3)
   left join antes_kit a on a.produto_id = p.pid
   left join (select produto_id, sum(quantidade) q from saldo where local_id = :n23 and reservado_unidade_id is null and condicao = 'novo'
               group by 1) d on d.produto_id = p.pid;
+
+\echo '--- 26. Solicitações v2: envio de dispositivo e separação para retirada (prazo, SLA, endereço, chip, técnico)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select (select id from produto where nome='Buzzer') as b26, (select id from produto where nome='Módulo FMC 130') as m26,
+       to_char(fn_hoje(), 'YYYY-MM-DD') as hoje26, to_char(fn_hoje() - 1, 'YYYY-MM-DD') as ontem26 \gset
+select registrar_movimentacao(jsonb_build_object('tipo','AJUSTE','local_id',:n23,'observacao','carga do cenário 26','itens',jsonb_build_array(
+  jsonb_build_object('produto_id',:b26,'quantidade',60), jsonb_build_object('produto_id',:m26,'condicao','vivo','quantidade',5)))) is not null;
+select 'dias úteis ok: ' || (fn_somar_dias_uteis('2026-11-27', 1) = '2026-11-30' and fn_somar_dias_uteis('2026-11-27', 2) = '2026-12-01'
+                             and fn_somar_dias_uteis('2026-11-24', 1) = '2026-11-25');
+\set ON_ERROR_STOP off
+\echo '--- tipo antigo enviar_cliente (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','enviar_cliente','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- prazo no passado (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'ontem26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- sem prazo (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- envio sem endereço e sem "Endereço ainda não definido" (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','envio_remetente','Ana','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- módulo sem chip escolhido (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:m26,'quantidade',1))));
+\echo '--- retirada sem técnico (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\set ON_ERROR_STOP on
+\echo '--- envio com endereço completo, 20 itens (1 dia útil) com módulo Vivo'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',false,'envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A',
+  'envio_numero','10','envio_cidade','Nova Lima','envio_uf','mg','origem_id',:n23,'unidade_id',:uk,'finalidade','mobilizacao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',18), jsonb_build_object('produto_id',:m26,'condicao','vivo','quantidade',2)))) as e26 \gset
+\echo '--- envio com "Endereço ainda não definido", 21 itens (2 dias úteis)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',21)))) as e26b \gset
+select 'SLA 20: ' || (sla_dias = 1 and sla_data = fn_somar_dias_uteis(fn_hoje(), 1)) || ' uf=' || envio_uf from solicitacao where id = :e26;
+select 'SLA 21: ' || (sla_dias = 2 and sla_data = fn_somar_dias_uteis(fn_hoje(), 2)) || ' indefinido=' || endereco_indefinido from solicitacao where id = :e26b;
+select 'chip gravado: ' || (select condicao from solicitacao_item where solicitacao_id = :e26 and produto_id = :m26);
+select sum(quantidade) as vivo_antes26 from saldo where local_id = :n23 and produto_id = :m26 and condicao = 'vivo' and reservado_unidade_id is null \gset
+select aceitar_solicitacao(:e26);
+select atender_solicitacao(:e26, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR1')) is not null;
+select 'baixou do Vivo: ' || (:vivo_antes26 - (select sum(quantidade) from saldo where local_id = :n23 and produto_id = :m26 and condicao = 'vivo' and reservado_unidade_id is null) = 2);
+select cancelar_solicitacao(:e26b);
+
+\echo '--- separação para retirada: técnico cadastrado (vai para o carro) e sem cadastro (sai para o cliente)'
+select coalesce(sum(quantidade), 0) as ze_antes26 from saldo where local_id = :zel23 and produto_id = :b26 \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_id',:ze23,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',3)))) as r26 \gset
+select aceitar_solicitacao(:r26);
+select atender_solicitacao(:r26, '{}'::jsonb) as rm26 \gset
+select 'retirada cadastrado: ' || m.tipo || '/' || m.status || ' modo=' || m.modo_envio || ' Ze +' ||
+       ((select sum(quantidade) from saldo where local_id = :zel23 and produto_id = :b26) - :ze_antes26)
+  from movimentacao m where m.id = :rm26;
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_nome','João Avulso','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2)))) as r26b \gset
+select aceitar_solicitacao(:r26b);
+select atender_solicitacao(:r26b, '{}'::jsonb) as rm26b \gset
+select 'retirada sem cadastro: ' || m.tipo || ' modo=' || m.modo_envio || ' nome gravado=' || (m.observacao like 'Retirado por: João Avulso%')
+       || ' na solicitação=' || (select retirada_tecnico_nome from solicitacao where id = :r26b)
+  from movimentacao m where m.id = :rm26b;
+select 'tablets com escolha obrigatória: ' || (select string_agg(nome, ',' order by nome) from produto where kit_escolha_obrigatoria);
+
+\echo '--- 27. Solicitação com item sem estoque: em compra até o saldo chegar'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+insert into produto (nome) values ('Item Compra 27');
+select (select id from produto where nome='Item Compra 27') as ic27 \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:ic27,'quantidade',4), jsonb_build_object('produto_id',:b26,'quantidade',1)))) as c27 \gset
+select 'criada em compra: ' || em_compra_na_criacao from solicitacao where id = :c27;
+select 'view: ' || situacao || ' em_compra=' || em_compra || ' pode_aceitar=' || pode_aceitar || ' falta=' || (itens_faltando->0->>'nome') || ':' || (itens_faltando->0->>'falta')
+       || ' linhas=' || jsonb_array_length(itens_faltando) from solicitacao_acoes where id = :c27;
+\set ON_ERROR_STOP off
+\echo '--- aceitar sem saldo (deve falhar)'
+select aceitar_solicitacao(:c27);
+\set ON_ERROR_STOP on
+\echo '--- entrada de 4 do item: sai de em compra sozinha, aceita e atende'
+select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',:n23,'numero_nf','NF27','itens',jsonb_build_array(jsonb_build_object('produto_id',:ic27,'quantidade',4)))) is not null;
+select 'depois da entrada: ' || situacao || ' em_compra=' || em_compra || ' pode_aceitar=' || pode_aceitar || ' faltando=' || itens_faltando from solicitacao_acoes where id = :c27;
+select aceitar_solicitacao(:c27);
+select atender_solicitacao(:c27, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+select 'atendida: ' || status || ' saldo item=' || coalesce((select sum(quantidade) from saldo where local_id = :n23 and produto_id = :ic27), 0) from solicitacao where id = :c27;
+\echo '--- com saldo desde o início: segue como hoje'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as c27b \gset
+select 'com saldo: criada em compra=' || em_compra_na_criacao || ' situacao=' || (select situacao from solicitacao_acoes where id = :c27b) from solicitacao where id = :c27b;
+select aceitar_solicitacao(:c27b);
+select atender_solicitacao(:c27b, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+
+\echo '--- 28. Responsável da solicitação'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as c28 \gset
+select aceitar_solicitacao(:c28);
+select 'aceitar define o responsável: ' || (responsavel_id = '00000000-0000-0000-0000-00000000000a') || ' nome ok=' || (responsavel_nome is not null)
+  from solicitacao_acoes where id = :c28;
+select definir_responsavel(:c28, '00000000-0000-0000-0000-0000000000b1');
+select 'admin troca: ' || (responsavel_id = '00000000-0000-0000-0000-0000000000b1') from solicitacao_acoes where id = :c28;
+select 'auditoria: ' || count(*) from auditoria where tabela = 'solicitacao' and registro_id = :'c28' and acao = 'RESPONSAVEL';
+\set ON_ERROR_STOP off
+\echo '--- técnico como responsável (deve falhar)'
+select definir_responsavel(:c28, '00000000-0000-0000-0000-0000000000c1');
+\echo '--- operador troca o responsável (deve falhar)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select definir_responsavel(:c28, '00000000-0000-0000-0000-00000000000a');
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select 'responsável continua o operador: ' || (responsavel_id = '00000000-0000-0000-0000-0000000000b1') from solicitacao where id = :c28;
+select cancelar_solicitacao(:c28);
+
+\echo '--- 29. Finalizado por / cancelado por; RPCs de transferência negadas'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as f29 \gset
+select aceitar_solicitacao(:f29);
+select definir_responsavel(:f29, '00000000-0000-0000-0000-0000000000b1');
+select atender_solicitacao(:f29, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+select 'finalizado por: ' || (finalizado_por = '00000000-0000-0000-0000-00000000000a') || ' nome=' || (finalizado_por_nome is not null)
+       || ' em=' || (finalizado_em is not null) || ' difere do responsável=' || (finalizado_por <> responsavel_id)
+       || ' mov=' || (movimentacao_id is not null) from solicitacao_acoes where id = :f29;
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as g29 \gset
+select cancelar_solicitacao(:g29);
+select 'cancelado por: ' || (cancelado_por = '00000000-0000-0000-0000-00000000000a') || ' nome=' || (cancelado_por_nome is not null)
+       || ' em=' || (cancelado_em is not null) || ' finalizado vazio=' || (finalizado_por is null) from solicitacao_acoes where id = :g29;
+\set ON_ERROR_STOP off
+\echo '--- criar_pedido_transferencia pelo app (deve falhar: sem permissão)'
+select criar_pedido_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- registrar_transferencia pelo app (deve falhar: sem permissão)'
+select registrar_transferencia(jsonb_build_object('origem_id',:n23,'destino_id',:s23,'modo_envio','correios','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- criar_solicitacao tipo transferencia (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','transferencia','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\set ON_ERROR_STOP on
+
+\echo '--- 30. Linha do tempo da operação: aberta, aceita por A (Op NL), responsável trocado para B (Op SBC), finalizada por C (admin)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as t30 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:t30);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select definir_responsavel(:t30, '00000000-0000-0000-0000-0000000000b2');
+select atender_solicitacao(:t30, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+select 'eventos: ' || string_agg(evento || '/' || coalesce(usuario_nome, '-'), ', ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :t30;
+select 'troca: ' || detalhe from operacao_linha_tempo where solicitacao_id = :t30 and evento = 'responsavel_trocado';
+select 'finalizada: ' || detalhe from operacao_linha_tempo where solicitacao_id = :t30 and evento = 'finalizada';
+select 'movimento: ' || detalhe || ' itens=' || jsonb_array_length(itens) || ' destino=' || destino_nome from operacao_linha_tempo where solicitacao_id = :t30 and evento = 'movimento';
+select 'aceite na view: ' || (aceito_por_nome = 'Op NL') || ' sla=' || (sla_data is not null) from solicitacao_acoes where id = :t30;
+\echo '--- cancelada gera cancelada; movimento avulso aparece sem solicitação'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as t30b \gset
+select cancelar_solicitacao(:t30b);
+select 'cancelada: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :t30b;
+select registrar_movimentacao(jsonb_build_object('tipo','AJUSTE','local_id',:n23,'observacao','avulso 30','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as av30 \gset
+select 'avulso: ' || evento || ' sol=' || coalesce(solicitacao_id::text, 'nula') || ' ' || detalhe || ' por ' || usuario_nome from operacao_linha_tempo where movimentacao_id = :av30;
+
+\echo '--- 31. Ajustes 5: modo de envio, encerrar envio com rastreio e endereço'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- devolução com modo retirada (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','retirada','local_id',:n23,'unidade_id',:uk,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- saída com modo transportadora (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','transportadora','local_id',:n23,'unidade_id',:uk,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\set ON_ERROR_STOP on
+select 'devolução retirada pelo técnico ok: ' || (registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','tecnico','tecnico_id',:ze23,'local_id',:n23,'unidade_id',:uk,
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) is not null);
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as a31 \gset
+select aceitar_solicitacao(:a31);
+\set ON_ERROR_STOP off
+\echo '--- encerrar envio sem rastreio (deve falhar)'
+select atender_solicitacao(:a31, jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG'));
+\echo '--- encerrar envio com endereço indefinido e sem endereço (deve falhar)'
+select atender_solicitacao(:a31, jsonb_build_object('codigo_rastreio','BR31'));
+\echo '--- encerrar envio com endereço incompleto (deve falhar)'
+select atender_solicitacao(:a31, jsonb_build_object('codigo_rastreio','BR31','envio_remetente','Ana','envio_cep','34000-000'));
+\set ON_ERROR_STOP on
+select 'ainda indefinido e aberta: ' || (endereco_indefinido and status::text = 'em_producao') from solicitacao where id = :a31;
+\echo '--- encerrar envio com rastreio e endereço (ok)'
+select atender_solicitacao(:a31, jsonb_build_object('codigo_rastreio','BR31','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','mg')) as am31 \gset
+select 'envio encerrado: ' || s.status || ' endereço gravado=' || (not s.endereco_indefinido and s.envio_uf = 'MG') || ' rastreio=' || m.codigo_rastreio || ' modo=' || m.modo_envio
+       || ' view=' || (select codigo_rastreio from solicitacao_acoes where id = :a31)
+       || ' trajeto=' || (select codigo_rastreio from operacao_linha_tempo where movimentacao_id = :am31)
+  from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :a31;
+select 'SBC ativo: ' || ativo from local where nome like 'São%';
