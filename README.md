@@ -1,37 +1,40 @@
 # Estoque Gauss
 
-Sistema web para controlar a **entrada e a saída de equipamentos e insumos** da empresa, por quantidade, com níveis de acesso por perfil. Cada estoque (São Bernardo, Nova Lima e o carro de cada técnico) tem o próprio saldo, e todo movimento fica registrado e auditável.
+Sistema web para controlar a **entrada e a saída de equipamentos e insumos** da empresa, por quantidade, com níveis de acesso por perfil. Hoje o estoque é um só, **Nova Lima**. O estoque de São Bernardo foi desativado. Todo movimento fica registrado e auditável.
 
 ## O que o sistema faz
 
-- **Saldo por local e item** (sem separar novo e usado). O saldo nunca é digitado: ele é calculado a partir das movimentações e nunca pode ficar negativo.
-- **Movimentações**: entrada por compra, devolução de cliente, saída para cliente, consumo interno ou teste, descarte e ajuste de inventário.
-- **Saída para estoque técnico**: em Registrar, escolha "Saída para estoque técnico" e o técnico. O saldo sai do seu estoque na hora, mas só entra no estoque do técnico quando ele confirma o recebimento (em Transferências). Até lá, o item aparece como "em trânsito". Técnico sem login não confirma sozinho: o operador do estoque de origem (ou da base do técnico) ou um administrador confirma por ele.
-- **Transferências em duas etapas**: quem envia informa data, meio de envio, código de rastreio e prazo de chegada, e o saldo sai do estoque dele na hora. O destino acompanha o envio e só recebe o saldo quando confirma o recebimento.
-- **Técnicos (CLT e PJ)**: cada técnico é um cadastro com vínculo CLT ou PJ e tem o próprio estoque. Se ele usa o sistema, acessa só **Transferências** (o que foi enviado para ele, com confirmação do recebimento) e **Solicitações** (pede material e acompanha os pedidos dele). Técnicos sem login também podem ser cadastrados, para aparecerem como quem leva o material ao cliente.
-- **Modo de envio na saída para cliente**: correios, sedex, retirada, transportadora ou técnico. Quando o envio é por técnico, escolhe-se qual técnico leva (a saída é registrada por administrador ou operador).
-- **Itens dedicados a um cliente**: o item fica reservado para uma unidade de cliente, fora do estoque livre, com acompanhamento completo (guardado em qual estoque ou carro, em trânsito, entregue) e histórico. Ele **nasce** em Registrar (entrada por compra ou ajuste de inventário, campo "Dedicado para") ou numa transferência. Depois de dedicado, só se movimenta pela tela **Dedicados**: transferir para outro estoque ou enviar ao cliente (com modo de envio e técnico, como nas demais saídas).
-- **Com kit** (Registrar em todos os tipos, inclusive devolução de cliente, pedidos de transferência e solicitações): cada item que tem kit mostra os periféricos dele, um por linha, com caixa e quantidade próprias (padrão: a quantidade do periférico no kit vezes a do item). Desmarque o que não vai junto ou ajuste a quantidade; nas saídas, cada periférico também mostra o disponível. Itens opcionais (ex.: Antena Wifi) vêm desmarcados. Um grupo (ex.: **Case** dos tablets) é escolha de um só, e a peça escolhida traz o que é dela (a case de 4 ou 10 pinos traz o plug do carregador). Exemplos: FMC 650 com chicote, Antena GPS e Antena GSM Fêmea; MDVR 3404 com Chicote MDVR, Antena GPS, Antena GSM Macho e Antena Wifi (opcional); tablet com suporte, carregador e a case.
-- **Chip dos módulos de telemetria**: todo módulo Ruptela, Galileosky ou Teltonika vem com chip (Claro, Vivo ou Arqia) ou sem chip, e o estoque é separado por isso. É possível pegar chips avulsos para instalar em módulos sem chip, trocar de operadora e descartar o chip de um módulo que não comunicou.
-- **Quantidades** nunca aceitam negativo: no ajuste de inventário escolha **Aumentar** ou **Reduzir**.
-- **Estoque e Cadastros**: a tela Estoque mostra a categoria e filtra por local, tipo de estoque, categoria e busca; em Cadastros, a lista de itens também tem busca e filtro por categoria.
-- **Busca nos seletores**: item e cliente/unidade ficam em ordem alfabética e filtram enquanto você digita.
-- **Alerta de estoque mínimo** na tela de Estoque.
-- **Auditoria**: nada é apagado. Correções são estornos, feitos só por administrador, e ficam registradas.
+- **Saldo por item e chip.** O saldo nunca é digitado: ele é calculado a partir das movimentações e nunca pode ficar negativo.
+- **Registrar** movimentações fora de solicitações:
+  - entrada por compra;
+  - devolução de cliente;
+  - saída para cliente;
+  - envio para o estoque do técnico;
+  - consumo interno ou teste;
+  - descarte e ajuste de inventário, os dois com justificativa.
+- **Solicitações** do agendamento, de dois tipos: **Envio de dispositivo** ou **Separação para retirada** pelo técnico na base. Elas passam por Pendente, Em compra (se faltar item), Em preparação (com SLA) e Encerrada. Cada solicitação tem responsável, número do chamado (HW) e busca.
+- **Modo de envio**: **Correios** ou **Retirada pelo técnico**. Os registros antigos com Sedex, Retirada ou Transportadora continuam legíveis no Histórico.
+- **Kits**: os itens com kit trazem os periféricos.
+  - Em geral, "Kit completo" vem marcado. Para enviar o kit incompleto, desmarque e marque só o que vai.
+  - No **tablet** não existe kit completo. É obrigatório escolher o **Suporte** (Suporte Tablet, Ventosa ou Nenhum) e a **Case** (4 pinos, 10 pinos, Tipo C ou Nenhuma).
+  - A case de 4 pinos traz o plug de 4 pinos e o Carregador 4 Vias. A de 10 pinos traz o plug de 10 pinos e o Carregador 10 Vias (Roboflex). A Tipo C não traz nada.
+- **Chips**: módulos de telemetria (chip **M2M**) e MDVR 3404/5404 e DashCAM (chip **Voz e Dados**) têm o saldo separado por chip: S/ Chip, Vivo, Claro e Arqia. O chip é obrigatório em toda movimentação desses itens.
+- **Itens dedicados a um cliente**: o item fica reservado para uma unidade de cliente, fora do estoque livre, e é acompanhado na tela **Dedicados**.
+- **Histórico** com filtro por data e **trajeto completo** de cada operação: quem abriu, aceitou, trocou o responsável, movimentou e finalizou, com dia e hora.
+- **Ajuda "?"** nas telas Registrar, Solicitações e Chips.
+- **Alerta de estoque mínimo** na tela Estoque.
+- **Auditoria**: nada é apagado. As correções são estornos, feitos só pelo administrador, e ficam registradas.
 
 ## Perfis de acesso
 
 | Ação | Administrador | Operador de estoque | Técnico | Consulta | Agendamento |
 |---|:-:|:-:|:-:|:-:|:-:|
-| Ver saldo e histórico | todos os locais | só os estoques liberados para ele | não vê estoque nem histórico (só as transferências para o carro dele) | todos os locais | todos os locais |
-| Registrar entrada, saída, devolução, consumo, descarte, ajuste | ✓ | ✓ (nos seus estoques) | | | |
-| Criar pedido de transferência | ✓ | ✓ (de qualquer origem) | | | |
-| Registrar transferência (envio direto, sem pedido) | ✓ | ✓ (só quando a origem é um estoque dele) | | | |
-| Aceitar, preparar e enviar pedido de transferência | ✓ | ✓ (só quando a origem é um estoque dele) | | | |
-| Confirmar recebimento | ✓ | ✓ (no seu estoque; no estoque de técnico cuja origem ou base é dele) | ✓ (só o que foi enviado para ele) | | |
-| Criar solicitação (enviar ao cliente, enviar dedicado, retirar dedicado) | ✓ | | | | ✓ |
-| Aceitar e atender solicitação | ✓ | ✓ (origem dele; no retirar dedicado, o destino dele) | | | |
-| Cancelar pedido ou solicitação (aberta ou em produção) | ✓ | ✓ (só quando a origem é um estoque dele; no retirar dedicado, o destino) | | | ✓ (só a que ele criou, enquanto não foi aceita) |
+| Ver estoque, solicitações, dedicados e histórico | ✓ | ✓ | | ✓ | ✓ |
+| Registrar movimentações (Registrar e Chips) | ✓ | ✓ | | | |
+| Criar solicitação | ✓ | | | | ✓ |
+| Aceitar (vira responsável) e encerrar solicitação | ✓ | ✓ | | | |
+| Trocar o responsável de uma solicitação | ✓ | | | | |
+| Cancelar solicitação | ✓ | ✓ | | | ✓ (só a que criou, antes de ser aceita) |
 | Cadastros (itens, kits, clientes, técnicos, mínimos) e usuários | ✓ | | | | |
 | Estornar movimentação | ✓ | | | | |
 
@@ -39,56 +42,89 @@ Essas regras são garantidas no banco de dados, não só nas telas.
 
 ### O que cada acesso faz, em palavras
 
-- **Administrador**: tudo. Vê todos os estoques, registra qualquer movimentação, cria pedidos de transferência e dá andamento a qualquer pedido ou solicitação, confirma recebimentos, estorna, cadastra itens, clientes, técnicos e usuários, e libera ou bloqueia o acesso das pessoas.
-- **Operador de estoque**: trabalha nos estoques que o administrador liberou para ele (por exemplo, só Nova Lima). Neles registra entrada, saída, devolução, consumo, descarte e ajuste (movimentação avulsa). Cria **pedidos de transferência** de qualquer origem (por exemplo, Nova Lima pedindo do SBC), mas quem aceita, prepara e envia é o operador da **origem**. Aceita e atende as solicitações do agendamento cuja origem é dele (no **retirar dedicado**, quando o destino é dele). Confirma recebimentos no estoque dele e também no estoque de um técnico quando a origem ou a base do técnico é dele (útil para técnico sem login). Não estorna nem mexe em cadastros.
-- **Técnico**: só vê a tela **Transferências**, com os pedidos e envios para o carro dele. Quando o material chega, ele confere os itens e quantidades e confirma o recebimento. Não cria pedidos e não vê Estoque, Registrar, Solicitações, Dedicados nem Histórico.
-- **Consulta**: só olha. Vê todos os estoques, transferências, solicitações, dedicados e histórico, sem nenhum botão de ação.
-- **Agendamento**: igual à Consulta, mais as **solicitações**, que só ele cria: **Enviar ao cliente** (itens do estoque livre de qualquer estoque para um cliente/unidade), **Enviar dedicado** (o dedicado inteiro do cliente guardado num estoque) e **Retirar dedicado** (buscar itens no cliente e trazer para um estoque, onde chegam já dedicados a ele). Não registra movimentação, não cria pedido de transferência e não dá andamento a pedidos.
+- **Administrador**: tudo. Ele também troca o responsável de uma solicitação, estorna, cadastra e libera o acesso das pessoas.
+- **Operador de estoque**: registra as movimentações e cuida das solicitações. Quem aceita uma solicitação vira o **responsável** por ela. Na tela Solicitações, as que são dele aparecem destacadas com "Você é o responsável", e o atalho **Só as minhas** filtra só essas.
+- **Agendamento**: cria as solicitações e acompanha o andamento. Pode cancelar as que criou enquanto ninguém aceitou.
+- **Consulta**: só olha, sem nenhum botão de ação.
+- **Técnico**: por enquanto **não tem telas**. Ao entrar, vê o aviso "Seu perfil não tem telas no sistema". O técnico continua existindo como cadastro, para receber material no carro e retirar solicitações.
 
-Quem se cadastra entra **sem acesso** até um administrador escolher o perfil e marcar "Ativo" em Usuários.
+Quem se cadastra entra **sem acesso**, até um administrador escolher o perfil e marcar "Ativo" em Usuários. O cadastro não precisa de confirmação por e-mail.
 
 ### Senha
 
-- **Esqueci minha senha**: na tela de login, clique em "Esqueci minha senha" e informe o e-mail. Chega um link para criar uma nova senha (o link vale uma vez e expira).
-- **Trocar senha**: logado, clique na **engrenagem** (Configurações) no topo da tela e escolha **Mudar senha**. Vale para todos os perfis.
+- **Esqueci minha senha**: na tela de login, clique em "Esqueci minha senha" e informe o e-mail. Chega um link para criar uma nova senha. O serviço de e-mail grátis envia poucos e-mails por hora. Se aparecer o aviso de limite, espere alguns minutos.
+- **Trocar senha**: logado, clique na **engrenagem** no topo e escolha **Mudar senha**.
 
 ### Termos usados no sistema
 
-- **Livre**: saldo que pode sair para qualquer cliente. **Dedicado**: saldo reservado para um cliente/unidade específico, fora do estoque livre.
-- **Em trânsito**: enviado, mas ainda não confirmado pelo destino. Não conta em nenhum dos dois estoques.
-- **Estoque base**: o estoque fixo (São Bernardo ou Nova Lima) de onde saem os pedidos de um técnico.
-- **Estoque do técnico**: o carro do técnico. Tem saldo próprio, como qualquer estoque.
+- **Livre**: saldo que pode sair para qualquer cliente. **Dedicado**: saldo reservado para um cliente/unidade, fora do livre.
+- **Responsável**: quem aceitou a solicitação. Só o administrador pode trocar.
+- **SLA**: prazo de preparação. Até 20 itens, contando o kit, é 1 dia útil. Acima de 20, são 2 dias úteis.
+- **Em compra**: a solicitação tem item sem saldo. Ela só pode ser aceita depois que o item entrar no estoque.
+- **Estoque do técnico**: o carro do técnico. Tem saldo próprio.
 
 ## Telas
 
 | Tela | Para que serve | Quem vê |
 |---|---|---|
-| Estoque | saldo livre por local e item (com as colunas de chip), filtros e alerta de mínimo; abaixo, o **Estoque dedicado** por cliente/unidade | todos, menos o técnico |
-| Registrar | movimentação avulsa: entradas, saídas, devolução, consumo, descarte e ajuste | administrador e operador |
-| Transferências | pedidos entre estoques: pendentes, em produção (prazo de 1 dia), em trânsito e concluídas; botão **Novo pedido de transferência** | todos (técnico vê só o que é para o carro dele; criar: administrador e operador) |
-| Solicitações | pedidos do agendamento para o cliente: pendentes, em produção e concluídas; botão **Nova solicitação** | todos, menos o técnico (criar: agendamento e administrador) |
-| Dedicados | onde está cada item dedicado; movimenta o dedicado inteiro de um cliente num estoque | todos, menos o técnico |
-| Chips | instalar, trocar e descartar chip dos módulos, e saldo por chip | administrador e operador |
-| Histórico | todas as movimentações; estorno (administrador) | todos, menos o técnico |
-| Cadastros | itens, clientes, técnicos e estoque mínimo | administrador |
-| Usuários | liberar pessoas, perfil e estoques do operador | administrador |
+| Estoque | saldo livre por item, com as colunas de chip. A coluna do item e o cabeçalho ficam fixos ao rolar. Tem filtros, alerta de mínimo e, abaixo, o **Estoque dedicado** por cliente/unidade | todos, menos o técnico |
+| Registrar | movimentações fora de solicitações | administrador e operador |
+| Solicitações | envio de dispositivo e separação para retirada. Seções retráteis: Pendentes, Em produção, Concluídas e Canceladas. Busca por chamado, nº ou cliente | todos, menos o técnico (criar: agendamento e administrador) |
+| Dedicados | onde está cada item dedicado. **Enviar tudo ao cliente** | todos, menos o técnico |
+| Chips | trocar chip e trocar chips entre equipamentos | administrador e operador |
+| Histórico | todas as movimentações por data, com o trajeto de cada operação. Estorno pelo administrador | todos, menos o técnico |
+| Cadastros | itens, kits, clientes, técnicos e estoque mínimo | administrador |
+| Usuários | liberar pessoas e escolher o perfil | administrador |
 
 ## Como usar no dia a dia
 
-1. **Entre** com e-mail e senha. Quem ainda não tem conta usa "Primeiro acesso" e espera um administrador liberar.
-2. **Estoque**: veja o saldo livre por local, filtre por local, tipo de estoque ou categoria, ou busque um item. Itens abaixo do mínimo aparecem em destaque (o mínimo conta só o livre). O saldo dedicado não entra nessa conta: ele aparece separado em **Estoque dedicado**, por cliente/unidade, com os próprios totais.
-3. **Registrar** (movimentação avulsa, por exemplo um pedido de boca): escolha o tipo, a data (nunca futura) e os itens; o local já vem escolhido quando você só tem um. Os tipos são entrada por compra (com a NF), devolução de cliente, saída para cliente, consumo interno ou teste, descarte e ajuste de inventário (os dois com justificativa obrigatória). Nas saídas, cada linha mostra o **Disponível** no local e o sistema não deixa tirar mais do que há. Em saída e devolução, escolha o cliente/unidade e, se quiser, o link do chamado do Jira. Na **saída para cliente**, informe também o modo de envio (e o técnico que leva, se for por técnico). Na **devolução de cliente**, o modo de recebimento é obrigatório (e o técnico que entregou, se for por técnico), e o **Com kit** mostra o que costuma voltar junto (desmarque o que não veio). A devolução não cria dedicado; para criar um item dedicado em Registrar, use "Dedicado para (opcional)" no **ajuste**. No **envio para estoque técnico**, escolha o técnico que recebe e o modo de envio (chamado opcional): o saldo sai do local e entra no carro dele na hora. Envio para outro estoque é feito em Transferências. **Cancelar** limpa o formulário sem gravar nada.
-4. **Transferências** (entre estoques): administrador ou operador clica em **Novo pedido de transferência** e escolhe a origem, o destino (estoque fixo ou carro de técnico), os itens do estoque livre (com "Dedicado para", se o item deve chegar dedicado a um cliente) e, se houver, os **dedicados** da origem, que vão inteiros (a tela mostra o que vai junto). Chamado do Jira e observação são opcionais. O saldo **não sai** ao criar o pedido. Para mandar direto, sem pedido, use **Registrar transferência** (administrador ou operador da origem): origem, destino, itens com chip, data, meio, rastreio, prazo e chamado opcional; o saldo sai na hora, fica **Em trânsito** e o destino confirma o recebimento. O administrador ou o operador da **origem** clica em **Aceitar** (vai para **Em produção**, com **prazo de 1 dia**; a tela avisa se atrasar) e depois em **Preparar e enviar**, informando a data de envio (nunca futura), o meio (Correios, retirada, transportadora ou técnico), o rastreio, o prazo de chegada e o chip de cada módulo. Aí o pedido vai para **Em trânsito** e o saldo sai da origem. O destino (técnico, operador do destino ou administrador; para técnico sem login, o operador da origem ou da base dele) clica em **Confirmar recebimento**. Pendente pode ser cancelado por quem criou, administrador ou operador; em produção, só por administrador ou operador. Um envio em trânsito pode ser cancelado pela origem, com motivo.
-5. **Solicitações** (agendamento e administrador): clique em **Nova solicitação**. Ordem do formulário: tipo, estoque de onde sai, cliente/unidade e **Finalidade** (Mobilização ou Manutenção, obrigatória), link do chamado do Jira (opcional), itens, dados de envio ou técnico e **prazo** (de hoje em diante). Os itens começam em branco: use **+ Adicionar item**; cada item é um card com o item, o chip (em módulos, MDVR e DashCAM), a quantidade e o kit. Tablets não têm Kit completo: escolha o **Suporte** e a **Case** (ou Nenhum/Nenhuma); a case traz o plug dela. Tipos: **Envio de dispositivo** (bloco Dados de envio com remetente, CEP, rua, número, complemento, bairro, cidade e UF; marque **Endereço ainda não definido** se ainda não souber) e **Separação para retirada** (o técnico que vai retirar, ou **Técnico sem cadastro** com o nome). Tudo sai do estoque livre. **Enviar** abre o resumo com o **SLA** (até 20 itens, contando o kit: 1 dia útil; acima: 2); **Confirmar** grava e fecha o formulário, **Voltar** volta a editar. O administrador ou o operador da origem clica em **Aceitar** e depois atende: no envio de dispositivo informa a data, o meio (e o técnico, se for por técnico) e o rastreio, e a saída para o cliente é registrada; na separação para retirada, **Registrar retirada**: com técnico cadastrado o material entra no carro dele; sem cadastro, sai para o cliente com o nome do técnico. As solicitações antigas (Enviar ao cliente, Enviar dedicado, Retirar dedicado) continuam aparecendo na lista. Depois de aceita, só administrador e operador cancelam.
-6. **Dedicados**: acompanhe cada item reservado, do estoque até a entrega. A movimentação leva sempre o **dedicado inteiro** do cliente naquele estoque: **Transferir tudo** cria um pedido de transferência (que segue em Transferências) e **Enviar tudo ao cliente** registra a saída na hora.
-7. **Chips**: os módulos de telemetria (Ruptela, Galileosky, Teltonika, chip **M2M**) e os MDVR (3404, 5404) e DashCAM (chip **Voz e Dados**) têm o saldo separado por chip: sem chip, Claro, Vivo, Arqia. A tela mostra o tipo de chip que cada equipamento usa e o sistema baixa o chip avulso desse tipo. Ao registrar entrada ou saída de um módulo, escolha o chip; em pedidos e solicitações, o chip é escolhido por quem envia. Os chips avulsos são itens normais (entre por compra em Registrar). Na tela **Chips**, escolha o estoque, o módulo, a quantidade, o chip que ele tem hoje e o que vai ficar: instalar um chip em módulo sem chip baixa 1 chip avulso; trocar de operadora devolve o chip antigo ao avulso; e se o módulo **não comunicou no teste**, retire o chip e escolha **Descartar** (com o motivo) para ele não voltar ao estoque. Para trocar um chip ruim por **outro da mesma operadora**, deixe o mesmo chip nos dois campos: o antigo é descartado e sai outro do estoque avulso. Em **Trocar chips entre equipamentos**, escolha o estoque, a quantidade e os dois equipamentos (do mesmo tipo de chip) com o chip de cada um: eles trocam de chip (ex.: 5 FMC 650 Vivo e 5 Pro5 Claro viram 5 FMC 650 Claro e 5 Pro5 Vivo); se o segundo estiver sem chip, o chip passa para ele. Só usa o estoque livre e aparece no Histórico como troca de chip.
-8. **Histórico**: veja as movimentações, quem fez e quando. O administrador pode estornar uma movimentação informando o motivo.
+1. **Entrar**: use o e-mail e a senha. Quem ainda não tem conta usa "Primeiro acesso" e espera um administrador liberar.
+2. **Estoque**: veja o saldo livre por item e chip. Filtre por categoria ou busque um item. Os itens abaixo do mínimo aparecem em destaque. O dedicado aparece separado, em **Estoque dedicado**.
+3. **Registrar**:
+   - Escolha o tipo e a data, que nunca pode ser futura.
+   - Adicione os itens. Cada item é um card que fica **verde** quando está completo e **amarelo** quando falta saldo. O chip é obrigatório nos módulos, MDVR e DashCAM.
+   - Na saída e na devolução, informe o cliente/unidade e o modo: **Correios**, com rastreio, ou **Retirada pelo técnico**.
+   - No **envio para estoque técnico**, o material entra no carro do técnico na hora.
+   - **Cancelar** limpa o formulário sem gravar.
+4. **Solicitações**: clique em **Nova solicitação** e preencha nesta ordem:
+   1. o tipo;
+   2. o cliente/unidade e a **Finalidade** (Mobilização ou Manutenção);
+   3. o **link do chamado** do Jira;
+   4. os **itens**: use **+ Adicionar item**. Cada item é um card verde quando completo e amarelo quando está sem estoque;
+   5. **Envio de dispositivo**: preencha os **Dados de envio**, ou marque **Endereço ainda não definido**. **Separação para retirada**: escolha o técnico, ou **Técnico sem cadastro** com o nome;
+   6. o **prazo**;
+   7. a observação.
+
+   **Enviar** mostra o **resumo** com o SLA ao lado, e **Confirmar** grava a solicitação.
+
+   **Andamento:**
+   - **Pendente**: espera a equipe de estoque aceitar. Quem aceita vira o responsável.
+   - **Em compra**: falta item. O botão Aceitar fica bloqueado até o saldo chegar, e então libera sozinho.
+   - **Em produção**: o material é separado dentro do SLA.
+   - **Encerramento do envio**: **Enviar e encerrar**, com o **código de rastreio** obrigatório. Se o endereço estava "não definido", ele é pedido nessa hora.
+   - **Encerramento da retirada**: **Registrar retirada** quando o técnico pega o material. Com técnico cadastrado, o material entra no carro dele. Sem cadastro, sai para o cliente com o nome do técnico.
+
+   **No card:**
+   - o número do chamado aparece em destaque (**# HW-0123**), com os botões para abrir e para copiar;
+   - o selo mostra se é **Envio** ou **Retirada**;
+   - a busca no topo acha a solicitação pelo chamado ("123", "HW-0123"), pelo nº ou pelo cliente.
+
+   **Mais antigas:** as Concluídas e as Canceladas mostram as últimas 30. As mais antigas ficam no Histórico.
+5. **Dedicados**: acompanhe cada item reservado, do estoque até a entrega. **Enviar tudo ao cliente** registra a saída do dedicado inteiro do cliente.
+6. **Chips**: os dois blocos ficam fechados até você clicar.
+   - **Trocar chip**: escolha o módulo, o chip atual e o chip que ele vai receber. O chip retirado volta para os chips avulsos ou, se não comunica mais, vai para descarte com o motivo.
+   - **Trocar chips entre equipamentos**: escolha o Equipamento A e o Equipamento B. A tela mostra o chip de cada um e a prévia "Depois da troca": A fica com o chip de B, e B fica com o chip de A.
+7. **Histórico**:
+   - Filtre por data (Hoje, 7 dias, 30 dias, Este mês ou Personalizado), por busca, por tipo e por usuário. A lista é agrupada por dia e carrega de 50 em 50.
+   - **Ver trajeto** abre a linha do tempo da operação: aberta, em compra, aceita, troca de responsável, movimentos, finalizada ou cancelada, com quem fez, o dia e a hora. Quando quem finalizou não é o responsável, isso aparece em destaque.
+   - O administrador pode estornar uma movimentação, informando o motivo.
 
 ### Para o administrador
 
-- **Usuários**: quem se cadastra entra inativo. Escolha o perfil, marque "Ativo" e, para operador, marque os estoques que ele pode movimentar; para agendamento, escolha o estoque dele. Para os técnicos, veja Cadastros.
-- **Cadastros**: adicione clientes e unidades, **técnicos** (CLT ou PJ, com ou sem login, cada um com o seu estoque), itens e ajuste o estoque mínimo de cada item. Em **Kit dos itens**, escolha um item e defina os periféricos dele (quantidade, opcional e grupo de escolha única, ex.: Case); é o que aparece no **Com kit**. Cada técnico precisa de um **estoque base** (SBC ou Nova Lima): é de lá que saem os pedidos dele. Defina em Cadastros, Técnicos (os técnicos já cadastrados precisam ter o base escolhido uma vez). Para um técnico acessar o sistema, ele cria a conta, você marca o perfil "Técnico" em Usuários e liga o login dele ao cadastro dele em Cadastros, Técnicos.
-- **Ver como**: na engrenagem (Configurações) do topo, o administrador escolhe **Ver como** e um perfil (Administrador, Operador, Técnico, Consulta ou Agendamento), o estoque fixo (Nova Lima ou SBC) quando o perfil pede (operador e agendamento; na consulta é opcional) e o técnico quando o perfil é Técnico (só técnicos com carro; a base é a do carro). O app recarrega com os menus, as telas e as **permissões de verdade** desse perfil, também no banco. Enquanto isso, uma faixa amarela no topo de todas as telas mostra, por exemplo, "Vendo como Operador - Nova Lima", com o botão **Voltar a administrador**. O cadastro do administrador não muda, e o histórico continua registrando o usuário real.
+- **Usuários**: quem se cadastra entra inativo. Escolha o perfil e marque "Ativo". O campo de estoque está escondido por enquanto, porque só existe Nova Lima.
+- **Cadastros**: clientes e unidades, técnicos (CLT ou PJ, com ou sem login), itens e estoque mínimo. Em **Kit dos itens**, defina os periféricos de cada item: quantidade, opcional e grupo de escolha única. Os tablets têm a escolha obrigatória de suporte e case.
+- **Responsável**: em qualquer solicitação pendente, em compra ou em produção, use **Trocar responsável**. A troca fica registrada no trajeto.
+- **Ver como**: na engrenagem, escolha **Ver como** e um perfil. O app recarrega com os menus e as permissões reais desse perfil, e uma faixa amarela mostra o modo. **Voltar a administrador** sai dele.
 - O **primeiro cadastro** do sistema vira administrador automaticamente.
 
 ## Estrutura do repositório
@@ -100,7 +136,7 @@ web/         aplicativo web (Next.js 14 + Tailwind + Supabase)
 testes-tela/ testes automáticos de tela (navegador), com banco e API locais de teste
 ```
 
-O app lê pelas tabelas e views (protegidas por perfil) e **grava só pelas funções do banco** (`registrar_movimentacao`, `criar_transferencia`, `confirmar_recebimento`, `cancelar_transferencia`, `estornar_movimentacao`, `criar_solicitacao`, `atender_solicitacao`, `cancelar_solicitacao`). Elas checam perfil e local, travam o local contra uso simultâneo e desfazem tudo se algum saldo ficar negativo.
+O app lê pelas tabelas e views (protegidas por perfil) e **grava só pelas funções do banco** (por exemplo `registrar_movimentacao`, `criar_solicitacao`, `aceitar_solicitacao`, `atender_solicitacao`, `cancelar_solicitacao`, `definir_responsavel`, `trocar_chip`, `estornar_movimentacao`). Elas checam perfil e local, travam o local contra uso simultâneo e desfazem tudo se algum saldo ficar negativo.
 
 Mais detalhes do modelo estão em [`docs/modelo-de-dados.md`](docs/modelo-de-dados.md).
 
@@ -242,10 +278,10 @@ Atualizado a cada sessão de trabalho. Marque `[x]` quando concluir e anote a da
 - [x] Histórico: filtro por data no servidor (Hoje, 7 dias, 30 dias, Este mês, Personalizado), busca, tipo e usuário, lista por dia com "Carregar mais", painel "Ver trajeto" com linha do tempo da operação (aberta, aceita, responsável, movimentos, finalizada/cancelada), rodado no Supabase — 2026-11-27
 - [x] Ajustes 5: cards verdes no Registrar, modos de envio só Correios e Retirada pelo técnico, estoque único Nova Lima (SBC desativado, seletor escondido), encerrar envio com rastreio obrigatório (e endereço, se estava indefinido), Chips recolhidos e troca A⇄B visual, ajuda "?" nas telas, rodado no Supabase — 2026-11-29
 - [x] Usuários sem o campo Estoque (por enquanto); destaque "Você é o responsável" e filtro "Só as minhas"; botões travados com "Salvando..." contra duplo clique, erros de rede na tela, concluídas/canceladas limitadas às últimas 30 — 2026-11-29
+- [x] README atualizado para o sistema atual (Nova Lima, Solicitações v2, responsável, Histórico com trajeto, sem Transferências) — 2026-11-29
 
 ### A fazer
 
-- [ ] README: tirar as menções à tela Transferências (Como usar, Perfis, Telas)
 - [ ] Testes de tela (em andamento, não commitados em `testes-tela/`): terminar o 5 (interface e perfis), ajustar o 6 (chips) e o 7 (saldo disponível), criar o de kits e rodar todos; `rodar.sh` no Windows já foi ajustado mas não validado
 - [ ] Testar logado no navegador: Com kit, troca de chips entre equipamentos, registrar transferência, devolução, envio para estoque técnico e cadastros de itens e clientes
 - [ ] Banco: barrar cliente/unidade inativos nas funções (hoje só as telas escondem)
