@@ -40,26 +40,11 @@ export function TrajetoBotao({ solicitacaoId, movimentacaoId, cliente, rotulo = 
 }
 
 function Painel({ solicitacaoId, movimentacaoId, cliente, fechar }: { solicitacaoId: number | null; movimentacaoId: number; cliente: string | null; fechar: () => void }) {
-  const [eventos, setEventos] = useState<Evento[] | null>(null);
-  const [cab, setCab] = useState<Cab | null>(null);
-  const [erro, setErro] = useState("");
   useEffect(() => {
-    const sb = supabaseBrowser();
-    const q = sb.from("operacao_linha_tempo").select("*");
-    (solicitacaoId ? q.eq("solicitacao_id", solicitacaoId) : q.eq("movimentacao_id", movimentacaoId)).order("quando").order("ordem")
-      .then(({ data, error }) => { if (error) setErro(error.message); else setEventos((data ?? []) as Evento[]); });
-    if (solicitacaoId) sb.from("solicitacao_acoes").select("id,tipo,status,situacao,chamado_url,sla_dias,sla_data,finalizado_em,unidade_id,criado_em,codigo_rastreio").eq("id", solicitacaoId).maybeSingle()
-      .then(({ data }) => setCab(data as Cab | null));
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") fechar(); };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
-  }, [solicitacaoId, movimentacaoId, fechar]);
-
-  const aberta = eventos?.find((e) => e.evento === "aberta");
-  const fim = eventos?.find((e) => e.evento === "finalizada" || e.evento === "cancelada");
-  const primeiro = eventos?.[0];
-  const slaOk = cab?.sla_data && cab.finalizado_em ? cab.finalizado_em.slice(0, 10) <= cab.sla_data : null;
-
+  }, [fechar]);
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={fechar}>
       <aside className="h-full w-full overflow-y-auto bg-white p-4 shadow-xl sm:max-w-md" onClick={(e) => e.stopPropagation()} aria-label="Trajeto da operação">
@@ -67,8 +52,35 @@ function Painel({ solicitacaoId, movimentacaoId, cliente, fechar }: { solicitaca
           <h2 className="text-lg font-semibold text-marinho-900">Trajeto da operação</h2>
           <button type="button" className="btn-sec px-2 py-1" onClick={fechar} aria-label="Fechar">✕</button>
         </div>
+        <TrajetoConteudo solicitacaoId={solicitacaoId} movimentacaoId={movimentacaoId} cliente={cliente} />
+      </aside>
+    </div>
+  );
+}
 
-        {cab ? (
+// Conteúdo do trajeto (cabeçalho da operação, resumo e linha do tempo): usado no painel e no modo visualização do card.
+// Sem movimentacaoId, busca só pela solicitação.
+export function TrajetoConteudo({ solicitacaoId, movimentacaoId, cliente, semCabecalho }: { solicitacaoId: number | null; movimentacaoId?: number | null; cliente: string | null; semCabecalho?: boolean }) {
+  const [eventos, setEventos] = useState<Evento[] | null>(null);
+  const [cab, setCab] = useState<Cab | null>(null);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    const sb = supabaseBrowser();
+    const q = sb.from("operacao_linha_tempo").select("*");
+    (solicitacaoId ? q.eq("solicitacao_id", solicitacaoId) : q.eq("movimentacao_id", movimentacaoId ?? 0)).order("quando").order("ordem")
+      .then(({ data, error }) => { if (error) setErro(error.message); else setEventos((data ?? []) as Evento[]); });
+    if (solicitacaoId) sb.from("solicitacao_acoes").select("id,tipo,status,situacao,chamado_url,sla_dias,sla_data,finalizado_em,unidade_id,criado_em,codigo_rastreio").eq("id", solicitacaoId).maybeSingle()
+      .then(({ data }) => setCab(data as Cab | null));
+  }, [solicitacaoId, movimentacaoId]);
+
+  const aberta = eventos?.find((e) => e.evento === "aberta");
+  const fim = eventos?.find((e) => e.evento === "finalizada" || e.evento === "cancelada");
+  const primeiro = eventos?.[0];
+  const slaOk = cab?.sla_data && cab.finalizado_em ? cab.finalizado_em.slice(0, 10) <= cab.sla_data : null;
+
+  return (
+    <div>
+        {semCabecalho ? null : cab ? (
           <div className="mt-3 space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className={`rounded-md px-2 py-0.5 text-xs font-bold text-white ${SENTIDO(cab.tipo) === "Envio" ? "bg-sky-600" : SENTIDO(cab.tipo) === "Retirada" ? "bg-orange-500" : "bg-slate-600"}`}>{SENTIDO(cab.tipo)}</span>
@@ -127,7 +139,6 @@ function Painel({ solicitacaoId, movimentacaoId, cliente, fechar }: { solicitaca
             );
           })}
         </ol>
-      </aside>
     </div>
   );
 }

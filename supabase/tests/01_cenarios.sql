@@ -1061,8 +1061,10 @@ select 'criada em compra: ' || em_compra_na_criacao from solicitacao where id = 
 select 'view: ' || situacao || ' em_compra=' || em_compra || ' pode_aceitar=' || pode_aceitar || ' falta=' || (itens_faltando->0->>'nome') || ':' || (itens_faltando->0->>'falta')
        || ' linhas=' || jsonb_array_length(itens_faltando) from solicitacao_acoes where id = :c27;
 \set ON_ERROR_STOP off
-\echo '--- aceitar sem saldo (deve falhar)'
+\echo '--- operador aceita sem saldo (deve falhar; o admin pode, cenário 34)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 select aceitar_solicitacao(:c27);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 \set ON_ERROR_STOP on
 \echo '--- entrada de 4 do item: sai de em compra sozinha, aceita e atende'
 select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',:n23,'numero_nf','NF27','itens',jsonb_build_array(jsonb_build_object('produto_id',:ic27,'quantidade',4)))) is not null;
@@ -1090,12 +1092,12 @@ select 'auditoria: ' || count(*) from auditoria where tabela = 'solicitacao' and
 \set ON_ERROR_STOP off
 \echo '--- técnico como responsável (deve falhar)'
 select definir_responsavel(:c28, '00000000-0000-0000-0000-0000000000c1');
-\echo '--- operador troca o responsável (deve falhar)'
+\set ON_ERROR_STOP on
+\echo '--- operador troca o responsável (ok desde o ajustes 7)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 select definir_responsavel(:c28, '00000000-0000-0000-0000-00000000000a');
-\set ON_ERROR_STOP on
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
-select 'responsável continua o operador: ' || (responsavel_id = '00000000-0000-0000-0000-0000000000b1') from solicitacao where id = :c28;
+select 'operador trocou para o admin: ' || (responsavel_id = '00000000-0000-0000-0000-00000000000a') from solicitacao where id = :c28;
 select cancelar_solicitacao(:c28);
 
 \echo '--- 29. Finalizado por / cancelado por; RPCs de transferência negadas'
@@ -1103,7 +1105,6 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a'
 select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as f29 \gset
 select aceitar_solicitacao(:f29);
-select definir_responsavel(:f29, '00000000-0000-0000-0000-0000000000b1');
 select atender_solicitacao(:f29, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
 select 'finalizado por: ' || (finalizado_por = '00000000-0000-0000-0000-00000000000a') || ' nome=' || (finalizado_por_nome is not null)
        || ' em=' || (finalizado_em is not null) || ' difere do responsável=' || (finalizado_por <> responsavel_id)
@@ -1130,6 +1131,7 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1'
 select aceitar_solicitacao(:t30);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 select definir_responsavel(:t30, '00000000-0000-0000-0000-0000000000b2');
+select definir_responsavel(:t30, '00000000-0000-0000-0000-00000000000a');  -- admin assume para encerrar (ajustes 7)
 select atender_solicitacao(:t30, jsonb_build_object('modo_envio','correios','codigo_rastreio','BR-T','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
 select 'eventos: ' || string_agg(evento || '/' || coalesce(usuario_nome, '-'), ', ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :t30;
 select 'troca: ' || detalhe from operacao_linha_tempo where solicitacao_id = :t30 and evento = 'responsavel_trocado';
@@ -1229,3 +1231,52 @@ insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000
 update usuario set ativo=true, perfil='operador' where email='novo2@x';
 select 'operador novo com 2 estoques: ' || coalesce((select string_agg(l.nome, ',') from usuario_local ul join local l on l.id = ul.local_id
   where ul.usuario_id = '00000000-0000-0000-0000-0000000000f2'), 'nenhum');
+
+\echo '--- 34. Ajustes 7: só o responsável encerra, admin e operador trocam o responsável, admin aceita em compra'
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as r34 \gset
+select aceitar_solicitacao(:r34);
+\set ON_ERROR_STOP off
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\echo '--- operador que não é o responsável encerra (deve falhar)'
+select atender_solicitacao(:r34, jsonb_build_object('codigo_rastreio','BR34','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG'));
+\echo '--- responsável consulta (deve falhar)'
+select definir_responsavel(:r34, '00000000-0000-0000-0000-0000000000d1');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\echo '--- agendamento troca o responsável (deve falhar)'
+select definir_responsavel(:r34, '00000000-0000-0000-0000-0000000000e1');
+\set ON_ERROR_STOP on
+\echo '--- operador assume e encerra (ok)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'antes de assumir: pode_atender=' || pode_atender || ' sou=' || sou_responsavel || ' pode_trocar=' || pode_trocar_responsavel from solicitacao_acoes where id = :r34;
+select definir_responsavel(:r34, '00000000-0000-0000-0000-0000000000b1');
+select 'depois de assumir: pode_atender=' || pode_atender || ' sou=' || sou_responsavel from solicitacao_acoes where id = :r34;
+select atender_solicitacao(:r34, jsonb_build_object('codigo_rastreio','BR34','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null as encerrou;
+select 'troca no trajeto: ' || detalhe || ' por ' || usuario_nome from operacao_linha_tempo where solicitacao_id = :r34 and evento = 'responsavel_trocado';
+\echo '--- sem responsável: quem encerra vira o responsável'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as v34 \gset
+select aceitar_solicitacao(:v34);
+reset role;
+update solicitacao set responsavel_id = null where id = :v34;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select atender_solicitacao(:v34, jsonb_build_object('codigo_rastreio','BR34b','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null as encerrou;
+select 'sem responsável encerrada por Op NL: ' || status || ' responsável=' || fn_nome_usuario(responsavel_id) from solicitacao where id = :v34;
+\echo '--- em compra: operador aceita (deve falhar), admin aceita (ok)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',99999)))) as c34 \gset
+\set ON_ERROR_STOP off
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:c34);
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select 'admin vê pode_aceitar em compra: ' || pode_aceitar || ' situacao=' || situacao from solicitacao_acoes where id = :c34;
+select aceitar_solicitacao(:c34);
+select 'aceita em compra: ' || status || ' flag=' || aceita_em_compra || ' auditoria=' || (select count(*) from auditoria where tabela='solicitacao' and registro_id = :c34::text and acao = 'ACEITA_EM_COMPRA')
+       || ' trajeto=' || (select detalhe from operacao_linha_tempo where solicitacao_id = :c34 and evento = 'aceita')
+  from solicitacao where id = :c34;

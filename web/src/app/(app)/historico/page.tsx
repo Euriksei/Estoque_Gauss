@@ -4,7 +4,8 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { getLocais, getUsuario } from "@/lib/dados";
 import { Acao } from "@/components/Acao";
 import { FiltrosHistorico } from "@/components/FiltrosHistorico";
-import { TrajetoBotao } from "@/components/Trajeto";
+import { CardVisualizacao } from "@/components/CardVisualizacao";
+import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { nomeTecnicoSemCadastro, nomeModo, STATUS, TIPOS, VINCULOS, nomeItem, nomeUnidade, type Vinculo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -150,7 +151,10 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
               const qtd = m.movimentacao_item.reduce((t, i) => t + i.quantidade, 0);
               const difere = s?.finalizado_por_nome && s.responsavel_nome && s.finalizado_por_nome !== s.responsavel_nome;
               return (
-                <li key={m.id} className={`card text-sm ${estornada ? "opacity-60" : ""}`}>
+                <li key={m.id}>
+                <CardVisualizacao className={`card text-sm ${estornada ? "opacity-60" : ""}`} titulo={`${rotuloTipo(m)} #${m.id}`}
+                  solicitacaoId={s?.id ?? null} movimentacaoId={m.id} cliente={nomeUn(m)} dados={{ mov: String(m.id) }}
+                  cabecalho={<>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${SELO[m.tipo] ?? "bg-slate-100"}`}>{rotuloTipo(m)}</span>
@@ -162,7 +166,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
                     {s && <span>Solicitação <strong>#{s.id}</strong></span>}
-                    {chamado && <a className="text-marinho-700 underline" href={chamado} target="_blank" rel="noreferrer">{hw(chamado)}</a>}
+                    {chamado && <ChamadoPilula url={chamado} />}
                     {s && <span>Responsável <strong>{s.responsavel_nome ?? "-"}</strong></span>}
                     {s?.finalizado_por_nome && (
                       <span className={difere ? "text-amber-700" : ""}>
@@ -174,9 +178,11 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                     {m.numero_nf && <span>NF {m.numero_nf}</span>}
                     {m.modo_envio && <span>Envio: {nomeModo(m.modo_envio)}{m.tecnico ? ` · ${m.tecnico.nome} (${VINCULOS[m.tecnico.vinculo]})` : m.tecnico_nao_cadastrado ? ` · ${nomeTecnicoSemCadastro(m.tecnico_nome)}` : ""}{m.codigo_rastreio && ` · rastreio ${m.codigo_rastreio}`}</span>}
                   </div>
-                  <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
-                    <details>
-                      <summary className="cursor-pointer text-xs text-marinho-700 underline">Ver itens ({m.movimentacao_item.length} {m.movimentacao_item.length === 1 ? "item" : "itens"} · {qtd} un.)</summary>
+                  <p className="mt-2 text-xs text-slate-600">{m.movimentacao_item.length} {m.movimentacao_item.length === 1 ? "item" : "itens"} · {qtd} un. <span className="text-marinho-700 underline">Ver detalhes e trajeto</span></p>
+                  </>}
+                  corpo={<>
+                    <div className="mt-3">
+                      <h3 className="mb-1 font-medium text-marinho-900">Itens</h3>
                       <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-100">
                         {m.movimentacao_item.map((i, k) => (
                           <li key={k} className="flex items-center gap-2 px-2 py-1">
@@ -185,15 +191,14 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                           </li>
                         ))}
                       </ul>
-                    </details>
-                    <TrajetoBotao solicitacaoId={s?.id} movimentacaoId={m.id} cliente={nomeUn(m)} />
-                  </div>
+                    </div>
                   {m.observacao && <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-slate-700"><span className="mr-1 text-xs font-semibold text-slate-500">Obs.</span>{m.observacao}</p>}
                   {usuario.perfil === "admin" && m.status === "registrado" && (
                     <div className="mt-2 flex justify-end border-t border-slate-100 pt-2">
                       <Acao fn="estornar_movimentacao" args={{ p_id: m.id }} texto="Estornar" secundario pedirMotivo confirmar="Estornar esta movimentação?" />
                     </div>
                   )}
+                  </>} />
                 </li>
               );
             })}

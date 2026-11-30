@@ -88,7 +88,8 @@ export type Pedido = {
 // Item que falta no estoque livre da origem (solicitação em compra).
 export type ItemFaltando = { produto_id: number; nome: string; condicao: string | null; pedido: number; livre: number; falta: number };
 export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean; pode_atender: boolean; pode_cancelar: boolean; em_compra?: boolean; itens_faltando?: ItemFaltando[]; responsavel_id?: string | null; responsavel_nome?: string | null;
-  finalizado_por_nome?: string | null; finalizado_em?: string | null; cancelado_por_nome?: string | null; cancelado_em?: string | null; movimentacao_id?: number | null; chamado_url?: string | null; codigo_rastreio?: string | null };
+  finalizado_por_nome?: string | null; finalizado_em?: string | null; cancelado_por_nome?: string | null; cancelado_em?: string | null; movimentacao_id?: number | null; chamado_url?: string | null; codigo_rastreio?: string | null;
+  sou_responsavel?: boolean; pode_trocar_responsavel?: boolean; aceita_em_compra?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
 export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 

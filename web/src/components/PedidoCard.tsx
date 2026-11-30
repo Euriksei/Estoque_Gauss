@@ -1,4 +1,5 @@
 import { ChamadoPilula } from "@/components/ChamadoPilula";
+import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ClienteAvulso } from "@/components/SeloNaoCadastrado";
 import { nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
@@ -43,7 +44,7 @@ const Info = ({ rotulo, children }: { rotulo: string; children: React.ReactNode 
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, controleResponsavel, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -55,7 +56,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   canceladoPor?: string | null;
   rastreio?: string | null; // código de rastreio do envio
   souResponsavel?: boolean; // o usuário logado é o responsável: card destacado
-  controleResponsavel?: React.ReactNode; // admin: trocar o responsável
+  responsavelNode?: React.ReactNode; // nome do responsável clicável (troca de responsável); sem ele, só o texto
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
 }) {
@@ -83,9 +84,9 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   const endereco = s.endereco_indefinido ? "Endereço a definir"
     : [[s.envio_rua, s.envio_numero].filter(Boolean).join(", "), s.envio_cidade && `${s.envio_cidade}/${s.envio_uf ?? ""}`].filter(Boolean).join(" · ") || "-";
 
-  return (
-    <details className={`card group border-l-4 text-sm ${FAIXA[situacao] ?? "border-l-slate-300"} ${souResponsavel ? "ring-2 ring-marca-500" : ""}`} data-pedido={s.id} data-minha={souResponsavel ? "1" : "0"}>
-      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+  const nomeResp = responsavelNode ?? (responsavel ? <strong>{responsavel}{souResponsavel && " (você)"}</strong> : <span className="text-slate-500">Sem responsável</span>);
+  const cabecalho = (
+    <>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <BadgeSentido tipo={s.tipo} />
@@ -104,17 +105,19 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             )}
             {situacao === "em_compra" && <span className="rounded-full bg-yellow-100 px-2.5 py-0.5 text-xs font-medium text-yellow-900">Em compra</span>}
             {situacao !== "em_compra" && <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${BADGE[situacao] ?? "bg-slate-100"}`}>{SITUACOES[situacao] ?? situacao}</span>}
-            <span className="text-xs text-marinho-700 underline"><span className="group-open:hidden">Ver detalhes ▾</span><span className="hidden group-open:inline">Recolher ▴</span></span>
           </div>
         </div>
-        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 group-open:hidden">
+        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
           {s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
           {!s.prazo && s.prazo_producao && situacao === "em_producao" && <span>Prazo <strong>{dataBR(new Date(s.prazo_producao).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }))}</strong></span>}
           {s.sla_dias != null && <span>SLA <strong>{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}</strong></span>}
-          {responsavel !== undefined && <span>Responsável <strong>{responsavel || "sem responsável"}{souResponsavel && " (você)"}</strong></span>}
+          {responsavel !== undefined && <span className="inline-flex items-center gap-1">Responsável {nomeResp}</span>}
           <span>{s.solicitacao_item.length} {s.solicitacao_item.length === 1 ? "item" : "itens"} · {s.solicitacao_item.reduce((t, i) => t + i.quantidade, 0)} un.</span>
         </p>
-      </summary>
+    </>
+  );
+  const corpo = (
+    <>
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {s.finalidade && <Info rotulo="Finalidade">{s.finalidade === "mobilizacao" ? "Mobilização" : s.finalidade === "manutencao" ? "Manutenção" : s.finalidade}</Info>}
@@ -129,7 +132,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
         )}
         {temEndereco && <Info rotulo="Envio">{endereco}</Info>}
         {s.chamado_url && <Info rotulo="Chamado"><a className="text-marinho-700 underline" href={s.chamado_url} target="_blank" rel="noreferrer">{numeroChamado(s.chamado_url)}</a></Info>}
-        {responsavel !== undefined && <Info rotulo="Responsável">{responsavel ? <strong>{responsavel}{souResponsavel && " (você)"}</strong> : <span className="font-normal text-slate-500">Sem responsável</span>}</Info>}
+        {responsavel !== undefined && <Info rotulo="Responsável">{nomeResp}</Info>}
         {finalizadoPor && (
           <Info rotulo="Finalizado por">{responsavel && finalizadoPor !== responsavel
             ? <span className="text-amber-700" title="Quem finalizou não é o responsável">⚠ {finalizadoPor} <span className="font-normal">(responsável: {responsavel})</span></span>
@@ -177,8 +180,12 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
       {s.observacao && (
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-slate-700"><span className="mr-1 text-xs font-semibold text-slate-500">Obs.</span>{s.observacao}</p>
       )}
-      {controleResponsavel && <div className="mt-2">{controleResponsavel}</div>}
       {children && <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">{children}</div>}
-    </details>
+    </>
+  );
+  return (
+    <CardVisualizacao className={`card border-l-4 text-sm ${FAIXA[situacao] ?? "border-l-slate-300"} ${souResponsavel ? "ring-2 ring-marca-500" : ""}`}
+      dados={{ pedido: String(s.id), minha: souResponsavel ? "1" : "0" }} titulo={`${TIPOS_PEDIDO[s.tipo] ?? s.tipo} #${s.id}`}
+      solicitacaoId={s.id} cliente={para} cabecalho={cabecalho} corpo={corpo} />
   );
 }
