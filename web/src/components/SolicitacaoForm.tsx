@@ -35,6 +35,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   const [chamado, setChamado] = useState("");
   const [itens, setItens] = useState<ItemForm[]>([]);
   const [semEndereco, setSemEndereco] = useState(false);
+  const [documento, setDocumento] = useState(""); // CPF/CNPJ do destinatário (opcional; vai na Declaração de conteúdo)
   const [end, setEnd] = useState({ remetente: "", cep: "", rua: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "" });
   const [tecnico, setTecnico] = useState<number | "">("");
   const [tecnicoNome, setTecnicoNome] = useState("");
@@ -74,7 +75,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     const cli = unidade === CLIENTE_NOVO ? { unidade_id: null, cliente_avulso: clienteAvulso.trim() } : { unidade_id: unidade };
     const base = { tipo, origem_id: origem, ...cli, finalidade, chamado_url: chamado.trim(), observacao: obs, prazo, itens: linhas() };
     if (envio) return { ...base, endereco_indefinido: semEndereco, envio_remetente: end.remetente, envio_cep: end.cep, envio_rua: end.rua, envio_numero: end.numero,
-      envio_complemento: end.complemento, envio_bairro: end.bairro, envio_cidade: end.cidade, envio_uf: end.uf };
+      envio_complemento: end.complemento, envio_bairro: end.bairro, envio_cidade: end.cidade, envio_uf: end.uf, destinatario_documento: documento.trim() || null };
     return tecnico === SEM_CADASTRO ? { ...base, tecnico_nao_cadastrado: true, retirada_tecnico_nome: tecnicoNome.trim() || null } : { ...base, retirada_tecnico_id: tecnico };
   }
 
@@ -215,6 +216,9 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
             {campo("cidade", "Cidade", true, "sm:col-span-4")}
             {campo("uf", "UF", true, "sm:col-span-2")}
           </div>
+          <label className="mt-3 block text-sm sm:w-1/2">CPF/CNPJ do destinatário (opcional)
+            <input className="campo mt-1" inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} />
+          </label>
         </details>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -249,12 +253,12 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 export function NovaSolicitacao(props: Omit<Parameters<typeof SolicitacaoForm>[0], "aoConcluir">) {
   const [aberto, setAberto] = useState(false);
   // O formulário só existe aberto: ao reabrir, ele vem limpo. A mensagem de sucesso some sozinha (~4 s).
-  const [ok, mostrarOk] = useSucesso();
+  const [ok, mostrarOk, classeOk] = useSucesso();
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
         <button type="button" className={aberto ? "btn-sec" : "btn"} onClick={() => setAberto(!aberto)}>{aberto ? "Fechar" : "Nova solicitação"}</button>
-        {ok && <span role="status" className="text-sm text-green-700">{ok}</span>}
+        {ok && <span role="status" className={`text-sm text-green-700 ${classeOk}`}>{ok}</span>}
       </div>
       {aberto && <SolicitacaoForm {...props} aoConcluir={() => { setAberto(false); mostrarOk("Solicitação enviada. Ela fica pendente até o estoque aceitar."); }} />}
     </div>

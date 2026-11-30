@@ -6,6 +6,8 @@ import { Acao } from "@/components/Acao";
 import { FiltrosHistorico } from "@/components/FiltrosHistorico";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ChamadoPilula } from "@/components/ChamadoPilula";
+import { AbrirNf } from "@/components/ConcluirEnvio";
+import { LinkDeclaracao } from "@/components/LinkDeclaracao";
 import { nomeTecnicoSemCadastro, nomeModo, STATUS, TIPOS, VINCULOS, nomeItem, nomeUnidade, type Vinculo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +20,7 @@ type Mov = {
   unidade: { nome: string; cliente: { nome: string } | null } | null; criador: { nome: string } | null;
   movimentacao_item: { quantidade: number; condicao: string; produto: { nome: string; usa_chip: boolean } | null }[];
 };
-type Sol = { id: number; movimentacao_id: number; chamado_url: string | null; responsavel_nome: string | null; finalizado_por_nome: string | null; cancelado_por_nome: string | null };
+type Sol = { id: number; movimentacao_id: number; chamado_url: string | null; responsavel_nome: string | null; finalizado_por_nome: string | null; cancelado_por_nome: string | null; tipo?: string; situacao?: string; nf_numero?: string | null; nf_arquivo?: string | null };
 type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; pagina?: string };
 
 const POR_PAGINA = 50;
@@ -106,7 +108,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
   // Movimentos que vieram de uma solicitação: número, chamado, responsável e quem finalizou (pela view).
   const ids = movs.map((m) => m.id);
   const { data: sols } = ids.length
-    ? await sb.from("solicitacao_acoes").select("id,movimentacao_id,chamado_url,responsavel_nome,finalizado_por_nome,cancelado_por_nome").in("movimentacao_id", ids)
+    ? await sb.from("solicitacao_acoes").select("id,movimentacao_id,chamado_url,responsavel_nome,finalizado_por_nome,cancelado_por_nome,tipo,situacao,nf_numero,nf_arquivo").in("movimentacao_id", ids)
     : { data: [] };
   const daMov = new Map(((sols ?? []) as Sol[]).map((s) => [s.movimentacao_id, s]));
   const nome = new Map(todos.map((l) => [l.id, l.nome]));
@@ -180,7 +182,9 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                   </div>
                   <p className="mt-2 text-xs text-slate-600">{m.movimentacao_item.length} {m.movimentacao_item.length === 1 ? "item" : "itens"} · {qtd} un. <span className="text-marinho-700 underline">Ver detalhes e trajeto</span></p>
                   </>}
+                  rodape={s?.tipo === "envio_dispositivo" && s.situacao === "atendida" ? <LinkDeclaracao id={s.id} /> : undefined}
                   corpo={<>
+                    {s?.nf_arquivo ? <p className="mt-3"><AbrirNf caminho={s.nf_arquivo} numero={s.nf_numero} /></p> : null}
                     <div className="mt-3">
                       <h3 className="mb-1 font-medium text-marinho-900">Itens</h3>
                       <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-100">

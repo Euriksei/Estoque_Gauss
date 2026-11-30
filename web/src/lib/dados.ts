@@ -27,7 +27,7 @@ export async function getLocais(usuario: Usuario) {
   if (usuario.visao?.locais_operaveis) { const ids = new Set(usuario.visao.locais_operaveis); operaveis = todos.filter((l) => ids.has(l.id)); }
   else if (usuario.perfil === "admin") operaveis = todos;
   else if (usuario.perfil === "tecnico") operaveis = todos.filter((l) => l.tecnico?.usuario_id === usuario.id);
-  else if (usuario.perfil === "operador") {
+  else if (usuario.perfil === "operador" || usuario.perfil === "lider_estoque") {
     const { data: ul } = await sb.from("usuario_local").select("local_id").eq("usuario_id", usuario.id);
     const ids = new Set((ul ?? []).map((x: { local_id: number }) => x.local_id));
     operaveis = todos.filter((l) => ids.has(l.id));

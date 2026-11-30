@@ -44,7 +44,7 @@ export function ResponsavelMenu({ id, nome, atual, eu, souEu, podeTrocar, usuari
         <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-slate-500" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M4 20h4L19 9l-4-4L4 16z" /></svg>
       </button>
       {aberto && (
-        <span role="menu" className="absolute left-0 top-full z-40 mt-1 flex max-h-64 w-56 flex-col overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm font-normal text-slate-800 shadow-xl">
+        <span role="menu" className="animate-pop motion-reduce:animate-none absolute left-0 top-full z-40 mt-1 flex max-h-64 w-56 flex-col overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm font-normal text-slate-800 shadow-xl">
           {!souEu && <button type="button" role="menuitem" className="px-3 py-1.5 text-left font-semibold text-marinho-700 hover:bg-slate-50" onClick={() => escolher(eu)}>Assumir (eu)</button>}
           {usuarios.filter((u) => u.id !== eu).map((u) => (
             <button key={u.id} type="button" role="menuitem" className={`px-3 py-1.5 text-left hover:bg-slate-50 ${u.id === atual ? "font-semibold" : ""}`} onClick={() => escolher(u.id)}>

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getCatalogo, getLocais, getUsuario } from "@/lib/dados";
 import { BlocoRecolhido, TrocarChipForm, TrocarChipsEntreForm } from "@/components/TrocarChipForm";
-import { CHIPS, REDES } from "@/lib/types";
+import { CHIPS, REDES, ehOperador } from "@/lib/types";
 import { Ajuda } from "@/components/Ajuda";
 import { AJUDA } from "@/components/AjudaTextos";
 
@@ -12,7 +12,7 @@ type Linha = { local_id: number; produto_id: number; condicao: string; reservado
 
 export default async function Chips() {
   const usuario = (await getUsuario())!;
-  if (usuario.perfil !== "admin" && usuario.perfil !== "operador") redirect("/");
+  if (usuario.perfil !== "admin" && !ehOperador(usuario.perfil)) redirect("/");
   const sb = supabaseServer();
   const [{ operaveis, todos }, cat, { data }] = await Promise.all([getLocais(usuario), getCatalogo(), sb.from("saldo").select("*")]);
   const estoques = operaveis.filter((l) => l.tipo === "estoque"); // só estoques fixos ativos, sem carros de técnico
@@ -25,10 +25,6 @@ export default async function Chips() {
   return (
     <div className="space-y-5">
       <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Chips dos equipamentos <Ajuda titulo="Chips">{AJUDA.chips}</Ajuda></h1>
-      <p className="text-sm text-slate-600">
-        Módulos de telemetria (Ruptela, Galileosky e Teltonika, chip M2M), MDVR e DashCAM (chip Voz e Dados) têm o estoque separado por chip: {Object.values(CHIPS).join(", ")}.
-        Quando um equipamento está sem chip, ou o chip precisa mudar, registre aqui. Os chips avulsos continuam sendo itens normais de estoque (entrada e descarte em Registrar).
-      </p>
       <div className="grid gap-3 lg:grid-cols-2">
         <BlocoRecolhido icone="⟳" titulo="Trocar chip" frase="Instalar, trocar ou retirar o chip de um equipamento.">
           <TrocarChipForm locais={estoques} modulos={modulos} />

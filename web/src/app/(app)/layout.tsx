@@ -4,17 +4,18 @@ import { getUsuario } from "@/lib/dados";
 import { supabaseServer } from "@/lib/supabase/server";
 import { PERFIS, type Perfil } from "@/lib/types";
 import { SairBotao } from "@/components/SairBotao";
+import { NovaSenhaForm } from "@/components/NovaSenhaForm";
 import { Menu } from "@/components/Menu";
 import { ConfigMenu } from "@/components/ConfigMenu";
 import { FaixaVerComo } from "@/components/VerComo";
 
 const MENU: { href: string; nome: string; perfis: Perfil[] }[] = [
-  { href: "/", nome: "Estoque", perfis: ["admin", "operador", "consulta", "agendamento"] },
-  { href: "/movimentar", nome: "Registrar", perfis: ["admin", "operador"] },
-  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "consulta", "agendamento"] },
-  { href: "/dedicados", nome: "Dedicados", perfis: ["admin", "operador", "consulta", "agendamento"] },
-  { href: "/historico", nome: "Histórico", perfis: ["admin", "operador", "consulta", "agendamento"] },
-  { href: "/chips", nome: "Chips", perfis: ["admin", "operador"] },
+  { href: "/", nome: "Estoque", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/movimentar", nome: "Registrar", perfis: ["admin", "operador", "lider_estoque"] },
+  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/dedicados", nome: "Dedicados", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/historico", nome: "Histórico", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/chips", nome: "Chips", perfis: ["admin", "operador", "lider_estoque"] },
   { href: "/cadastros", nome: "Cadastros", perfis: ["admin"] },
   { href: "/usuarios", nome: "Usuários", perfis: ["admin"] },
 ];
@@ -44,6 +45,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           Seu cadastro foi criado, mas um administrador ainda precisa liberar o seu acesso.
         </p>
         <SairBotao />
+      </main>
+    );
+  }
+  // Senha temporária (definida pelo admin): qualquer tela do app vira a troca obrigatória até criar uma nova.
+  // Login, logout e "Esqueci minha senha" ficam fora deste layout e continuam funcionando.
+  if (usuario.deve_trocar_senha || usuario.visao?.deve_trocar_senha) {
+    return (
+      <main className="mx-auto mt-16 max-w-sm px-4">
+        <h1 className="mb-2 text-lg font-semibold">Crie uma nova senha</h1>
+        <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Sua senha é temporária. Crie uma nova para continuar.</p>
+        <div className="card"><NovaSenhaForm depois="/" temporaria /></div>
+        <div className="mt-4 text-center"><SairBotao /></div>
       </main>
     );
   }

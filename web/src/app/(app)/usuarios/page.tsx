@@ -25,7 +25,7 @@ export default async function Usuarios() {
           <thead className="border-b border-slate-200"><tr><th className="th">Usuário</th><th className="th">Perfil</th><th className="th">Acesso</th>{MOSTRAR_ESTOQUE_USUARIO && <th className="th">Estoques</th>}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {usuarios.map((u) => (
-              <UsuarioLinha key={u.id} u={u} locais={todos} mostrarEstoque={MOSTRAR_ESTOQUE_USUARIO}
+              <UsuarioLinha key={u.id} u={u} eu={usuario.visao?.perfil_real === "admin" || usuario.perfil === "admin" ? usuario.id : undefined} locais={todos} mostrarEstoque={MOSTRAR_ESTOQUE_USUARIO}
                 meusLocais={vinculos.filter((v) => v.usuario_id === u.id).map((v) => v.local_id)} />
             ))}
           </tbody>

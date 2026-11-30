@@ -1,23 +1,20 @@
 import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
-import { ClienteAvulso } from "@/components/SeloNaoCadastrado";
-import { nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
+import { hojeSP, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
 const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
 
 // Faixa à esquerda e badge por situação.
 const FAIXA: Record<string, string> = {
-  em_compra: "border-l-yellow-400", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
+  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
   recebido: "border-l-emerald-500", atendida: "border-l-emerald-500", cancelada: "border-l-red-300",
 };
 const BADGE: Record<string, string> = {
-  em_compra: "bg-yellow-100 text-yellow-900", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
+  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
 
-// Número do chamado (HW-123) tirado do link; sem HW, "abrir chamado".
-const numeroChamado = (url: string) => url.match(/HW-\d+/i)?.[0].toUpperCase() ?? "abrir chamado";
 // Envio ou retirada, para reconhecer o card à primeira vista.
 const SENTIDO: Record<string, "envio" | "retirada" | "transferencia"> = {
   envio_dispositivo: "envio", enviar_cliente: "envio", enviar_dedicado: "envio",
@@ -38,13 +35,10 @@ function BadgeSentido({ tipo }: { tipo: string }) {
   );
 }
 
-const Info = ({ rotulo, children }: { rotulo: string; children: React.ReactNode }) => (
-  <div><p className="text-xs text-slate-500">{rotulo}</p><p className="font-medium text-slate-800">{children}</p></div>
-);
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -57,6 +51,10 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   rastreio?: string | null; // código de rastreio do envio
   souResponsavel?: boolean; // o usuário logado é o responsável: card destacado
   responsavelNode?: React.ReactNode; // nome do responsável clicável (troca de responsável); sem ele, só o texto
+  nf?: React.ReactNode; // NF anexada (número e link para abrir)
+  separadoPor?: string | null; // quem concluiu a separação (envio)
+  separadoEm?: string | null;
+  acaoCard?: React.ReactNode; // atalho no card recolhido (ex.: ícone da declaração de conteúdo)
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
 }) {
@@ -81,111 +79,167 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   const linhas = [...unico.values()];
 
   const temEndereco = s.tipo === "envio_dispositivo";
-  const endereco = s.endereco_indefinido ? "Endereço a definir"
-    : [[s.envio_rua, s.envio_numero].filter(Boolean).join(", "), s.envio_cidade && `${s.envio_cidade}/${s.envio_uf ?? ""}`].filter(Boolean).join(" · ") || "-";
-
   const nomeResp = responsavelNode ?? (responsavel ? <strong>{responsavel}{souResponsavel && " (você)"}</strong> : <span className="text-slate-500">Sem responsável</span>);
+  const totalUn = s.solicitacao_item.reduce((t, i) => t + i.quantidade, 0);
+  const totalTxt = `${s.solicitacao_item.length} ${s.solicitacao_item.length === 1 ? "item" : "itens"} · ${totalUn} un.`;
+  const cliente = s.unidade_id ? nomeUn.get(s.unidade_id) ?? para : s.cliente_avulso ?? para;
+  const seloSituacao = (
+    <span className="flex items-center gap-2">
+      {souResponsavel && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-marca-500 px-2.5 py-0.5 text-xs font-semibold text-white">
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
+          Você é o responsável
+        </span>
+      )}
+      <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${BADGE[situacao] ?? "bg-slate-100"}`}>{SITUACOES[situacao] ?? situacao}</span>
+    </span>
+  );
+  const naoCadastrado = !s.unidade_id && s.cliente_avulso && <span className="ml-1.5 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">não cadastrado</span>;
+
+  // Card da lista (sempre recolhido): cabeçalho e uma linha de resumo.
   const cabecalho = (
     <>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <BadgeSentido tipo={s.tipo} />
-            <ChamadoPilula url={s.chamado_url} />
-            <div>
-              <strong className="text-base">{para}</strong>{!s.unidade_id && s.cliente_avulso && <span className="ml-1.5 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">não cadastrado</span>}
-              <p className="text-xs text-slate-500">{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · pedido por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {souResponsavel && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-marca-500 px-2.5 py-0.5 text-xs font-semibold text-white">
-                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
-                Você é o responsável
-              </span>
-            )}
-            {situacao === "em_compra" && <span className="rounded-full bg-yellow-100 px-2.5 py-0.5 text-xs font-medium text-yellow-900">Em compra</span>}
-            {situacao !== "em_compra" && <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${BADGE[situacao] ?? "bg-slate-100"}`}>{SITUACOES[situacao] ?? situacao}</span>}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BadgeSentido tipo={s.tipo} />
+          <ChamadoPilula url={s.chamado_url} />
+          <div>
+            <strong className="text-base">{para}</strong>{naoCadastrado}
+            <p className="text-xs text-slate-500">{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · pedido por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</p>
           </div>
         </div>
-        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-          {s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
-          {!s.prazo && s.prazo_producao && situacao === "em_producao" && <span>Prazo <strong>{dataBR(new Date(s.prazo_producao).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }))}</strong></span>}
-          {s.sla_dias != null && <span>SLA <strong>{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}</strong></span>}
-          {responsavel !== undefined && <span className="inline-flex items-center gap-1">Responsável {nomeResp}</span>}
-          <span>{s.solicitacao_item.length} {s.solicitacao_item.length === 1 ? "item" : "itens"} · {s.solicitacao_item.reduce((t, i) => t + i.quantidade, 0)} un.</span>
-        </p>
-    </>
-  );
-  const corpo = (
-    <>
-
-      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {s.finalidade && <Info rotulo="Finalidade">{s.finalidade === "mobilizacao" ? "Mobilização" : s.finalidade === "manutencao" ? "Manutenção" : s.finalidade}</Info>}
-        {s.unidade_id ? <Info rotulo="Cliente">{nomeUn.get(s.unidade_id)}</Info> : s.cliente_avulso && <Info rotulo="Cliente"><ClienteAvulso nome={s.cliente_avulso} /></Info>}
-        {s.prazo && <Info rotulo="Prazo">{dataBR(s.prazo)}</Info>}
-        {s.sla_dias != null && <Info rotulo="SLA">{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}{s.sla_data && ` · até ${dataBR(s.sla_data).slice(0, 5)}`}</Info>}
-        {situacao === "em_producao" && s.prazo_producao && (
-          <Info rotulo="Prazo de produção"><span className={atrasada ? "text-marca-700" : ""}>{dataBR(new Date(s.prazo_producao).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }))}{atrasada && " (atrasado)"}</span></Info>
-        )}
-        {s.tipo === "separacao_retirada" && (
-          <Info rotulo="Retira">{s.retirada_tecnico_id ? nomeTecnico?.get(s.retirada_tecnico_id) ?? "técnico" : nomeTecnicoSemCadastro(s.retirada_tecnico_nome)}</Info>
-        )}
-        {temEndereco && <Info rotulo="Envio">{endereco}</Info>}
-        {s.chamado_url && <Info rotulo="Chamado"><a className="text-marinho-700 underline" href={s.chamado_url} target="_blank" rel="noreferrer">{numeroChamado(s.chamado_url)}</a></Info>}
-        {responsavel !== undefined && <Info rotulo="Responsável">{nomeResp}</Info>}
-        {finalizadoPor && (
-          <Info rotulo="Finalizado por">{responsavel && finalizadoPor !== responsavel
-            ? <span className="text-amber-700" title="Quem finalizou não é o responsável">⚠ {finalizadoPor} <span className="font-normal">(responsável: {responsavel})</span></span>
-            : finalizadoPor}</Info>
-        )}
-        {canceladoPor && <Info rotulo="Cancelado por">{canceladoPor}</Info>}
-        {rastreio && <Info rotulo="Rastreio">{rastreio}</Info>}
+        <span className="flex items-center gap-2">{acaoCard}{seloSituacao}</span>
       </div>
-      {temEndereco && !s.endereco_indefinido && s.envio_remetente && (
-        <p className="mt-1 text-xs text-slate-500">Remetente {s.envio_remetente}{s.envio_complemento && ` · ${s.envio_complemento}`}{s.envio_bairro && ` · ${s.envio_bairro}`}{s.envio_cep && ` · CEP ${s.envio_cep}`}</p>
-      )}
-      {envio && <p className="mt-2 text-xs text-slate-500">{envio}</p>}
-
-      {(linhas.length > 0 || s.solicitacao_dedicado.length > 0 || s.tipo === "enviar_dedicado") && (
-        <div className="mt-3">
-          {faltas.length > 0 && <p className="mb-1 text-xs font-medium text-yellow-800">Aguardando compra de {faltas.length} {faltas.length === 1 ? "item" : "itens"}</p>}
-          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-100">
-            {linhas.map(({ i, nivel }) => {
-              const f = faltaDe(i);
-              return (
-                <li key={i.id} className={`flex items-center gap-2 px-2 py-1.5 ${nivel ? "pl-8" : ""}`}>
-                  <span className={`min-w-12 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${nivel ? "bg-slate-50 text-slate-600" : "bg-slate-100 text-slate-800"}`}>{i.quantidade}×</span>
-                  <span className={nivel ? "text-slate-600" : ""}>{nomeItem(i)}
-                    {i.reservar_para_unidade_id && <span className="text-slate-500"> · dedicado para: {nomeUn.get(i.reservar_para_unidade_id)}</span>}
-                    {i.reservado_unidade_id && <span className="text-slate-500"> · sai do dedicado de: {nomeUn.get(i.reservado_unidade_id)}</span>}</span>
-                  {f && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">faltam {f.falta} · livre {f.livre}</span>}
-                </li>
-              );
-            })}
-            {s.solicitacao_dedicado.map((d) => {
-              const junto = dedicadoJunto?.(d.unidade_id) ?? [];
-              return (
-                <li key={`d${d.unidade_id}`} className="px-2 py-1.5">Dedicado inteiro de <strong>{nomeUn.get(d.unidade_id)}</strong>
-                  {junto.length > 0 && <span className="text-slate-600">: {junto.join(", ")}</span>}</li>
-              );
-            })}
-            {s.tipo === "enviar_dedicado" && (
-              <li className="px-2 py-1.5">Vai o dedicado inteiro de <strong>{s.unidade_id ? nomeUn.get(s.unidade_id) : "-"}</strong>
-                {s.unidade_id && (dedicadoJunto?.(s.unidade_id) ?? []).length > 0 && <span className="text-slate-600">: {dedicadoJunto!(s.unidade_id).join(", ")}</span>}</li>
-            )}
-          </ul>
-        </div>
-      )}
-
-      {s.observacao && (
-        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-slate-700"><span className="mr-1 text-xs font-semibold text-slate-500">Obs.</span>{s.observacao}</p>
-      )}
-      {children && <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">{children}</div>}
+      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+        {s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
+        {s.sla_dias != null && <span>SLA <strong>{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}</strong></span>}
+        {responsavel !== undefined && <span className="inline-flex items-center gap-1">Responsável {nomeResp}</span>}
+        <span>{totalTxt}</span>
+      </p>
     </>
   );
+
+  // Modal: cabeçalho próprio, sem a linha de resumo (cada informação aparece uma vez, no painel à direita).
+  const cabecalhoModal = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <BadgeSentido tipo={s.tipo} />
+          <h2 className="text-2xl font-bold text-marinho-900">{cliente}{naoCadastrado}</h2>
+        </div>
+        {seloSituacao}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
+        <span>{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · aberto por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</span>
+        {s.chamado_url && <ChamadoPilula url={s.chamado_url} />}
+      </div>
+    </div>
+  );
+
+  const encerrada = ["atendida", "cancelada"].includes(situacao);
+  // O SLA mede a separação: com separado_em, compara a data da separação; sem ela, compara hoje.
+  const slaAtrasado = !!s.sla_data && (separadoEm ? separadoEm.slice(0, 10) > s.sla_data : !encerrada && hojeSP() > s.sla_data);
+  const prazoAtrasado = !!s.prazo && !encerrada && hojeSP() > s.prazo;
+  const retira = s.retirada_tecnico_id ? nomeTecnico?.get(s.retirada_tecnico_id) ?? "técnico" : nomeTecnicoSemCadastro(s.retirada_tecnico_nome);
+
+  const corpo = (
+    <div className="mt-5 grid gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <section>
+        <div className="mb-2 flex items-baseline justify-between gap-2">
+          <h3 className="font-semibold text-marinho-900">Itens</h3>
+          <span className="text-sm text-slate-600">{totalTxt}</span>
+        </div>
+        {faltas.length > 0 && <p className="mb-1 text-xs font-medium text-yellow-800">Aguardando compra de {faltas.length} {faltas.length === 1 ? "item" : "itens"}</p>}
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {linhas.map(({ i, nivel }) => {
+            const f = faltaDe(i);
+            return (
+              <li key={i.id} className={`flex items-center gap-3 px-3 py-2 ${nivel ? "pl-10" : ""}`}>
+                <span className={`min-w-12 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${nivel ? "bg-slate-50 text-slate-600" : "bg-slate-100 text-slate-800"}`}>{i.quantidade}×</span>
+                <span className={nivel ? "text-slate-600" : ""}>{nomeItem(i)}
+                  {i.reservar_para_unidade_id && <span className="text-slate-500"> · dedicado para: {nomeUn.get(i.reservar_para_unidade_id)}</span>}
+                  {i.reservado_unidade_id && <span className="text-slate-500"> · sai do dedicado de: {nomeUn.get(i.reservado_unidade_id)}</span>}</span>
+                {f && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">faltam {f.falta} · livre {f.livre}</span>}
+              </li>
+            );
+          })}
+          {s.solicitacao_dedicado.map((d) => {
+            const junto = dedicadoJunto?.(d.unidade_id) ?? [];
+            return (
+              <li key={`d${d.unidade_id}`} className="px-3 py-2">Dedicado inteiro de <strong>{nomeUn.get(d.unidade_id)}</strong>
+                {junto.length > 0 && <span className="text-slate-600">: {junto.join(", ")}</span>}</li>
+            );
+          })}
+          {s.tipo === "enviar_dedicado" && (
+            <li className="px-3 py-2">Vai o dedicado inteiro de <strong>{s.unidade_id ? nomeUn.get(s.unidade_id) : "-"}</strong>
+              {s.unidade_id && (dedicadoJunto?.(s.unidade_id) ?? []).length > 0 && <span className="text-slate-600">: {dedicadoJunto!(s.unidade_id).join(", ")}</span>}</li>
+          )}
+          {linhas.length === 0 && s.solicitacao_dedicado.length === 0 && s.tipo !== "enviar_dedicado" && <li className="px-3 py-2 text-slate-500">Sem itens.</li>}
+        </ul>
+      </section>
+
+      <aside className="space-y-3">
+        {(s.prazo || s.sla_dias != null) && (
+          <Bloco icone="relogio" titulo="Prazos">
+            {s.prazo && <p>Prazo <strong className={prazoAtrasado ? "text-marca-700" : ""}>{dataBR(s.prazo)}{prazoAtrasado && " (atrasado)"}</strong></p>}
+            {s.sla_dias != null && <p>SLA {s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}{s.sla_data && <> · até <strong className={slaAtrasado ? "text-marca-700" : ""}>{dataBR(s.sla_data).slice(0, 5)}{slaAtrasado && " (atrasado)"}</strong></>}</p>}
+            {situacao === "em_producao" && atrasada && <p className="text-marca-700">Prazo de produção vencido</p>}
+          </Bloco>
+        )}
+        {responsavel !== undefined && (
+          <Bloco icone="pessoa" titulo="Responsável">
+            <p>{nomeResp}</p>
+            {separadoPor && <p className="text-xs text-slate-600">Separação concluída por {separadoPor}{separadoEm && ` em ${dataHora(separadoEm)}`}</p>}
+            {finalizadoPor && <p className={`text-xs ${responsavel && finalizadoPor !== responsavel ? "text-amber-700" : "text-slate-600"}`}>{responsavel && finalizadoPor !== responsavel ? "⚠ " : ""}Finalizado por {finalizadoPor}</p>}
+            {canceladoPor && <p className="text-xs text-slate-600">Cancelado por {canceladoPor}</p>}
+          </Bloco>
+        )}
+        {s.finalidade && <Bloco icone="alvo" titulo="Finalidade"><p>{s.finalidade === "mobilizacao" ? "Mobilização" : s.finalidade === "manutencao" ? "Manutenção" : s.finalidade}</p></Bloco>}
+        {temEndereco && (
+          <Bloco icone="caminhao" titulo="Entrega">
+            {s.endereco_indefinido ? <p className="text-amber-700">Endereço ainda não definido</p> : (
+              <address className="not-italic leading-relaxed">
+                {s.envio_remetente && <span className="block font-medium">{s.envio_remetente}</span>}
+                <span className="block">{[s.envio_rua, s.envio_numero].filter(Boolean).join(", ")}{s.envio_complemento && ` - ${s.envio_complemento}`}</span>
+                {s.envio_bairro && <span className="block">{s.envio_bairro}</span>}
+                <span className="block">{[s.envio_cidade, s.envio_uf].filter(Boolean).join("/")}{s.envio_cep && ` · CEP ${s.envio_cep}`}</span>
+              </address>
+            )}
+            {s.destinatario_documento && <p className="mt-1">CPF/CNPJ {s.destinatario_documento}</p>}
+            {rastreio && <p className="mt-1">Rastreio <strong>{rastreio}</strong></p>}
+            {envio && <p className="mt-1 text-xs text-slate-600">{envio}</p>}
+          </Bloco>
+        )}
+        {s.tipo === "separacao_retirada" && <Bloco icone="pessoa" titulo="Retirada"><p>{retira}</p></Bloco>}
+        {s.observacao && <Bloco icone="nota" titulo="Observação"><p className="whitespace-pre-line">{s.observacao}</p></Bloco>}
+        {nf && <Bloco icone="doc" titulo="NF">{nf}</Bloco>}
+      </aside>
+    </div>
+  );
+
   return (
     <CardVisualizacao className={`card border-l-4 text-sm ${FAIXA[situacao] ?? "border-l-slate-300"} ${souResponsavel ? "ring-2 ring-marca-500" : ""}`}
       dados={{ pedido: String(s.id), minha: souResponsavel ? "1" : "0" }} titulo={`${TIPOS_PEDIDO[s.tipo] ?? s.tipo} #${s.id}`}
-      solicitacaoId={s.id} cliente={para} cabecalho={cabecalho} corpo={corpo} />
+      solicitacaoId={s.id} cliente={para} cabecalho={cabecalho} cabecalhoModal={cabecalhoModal} corpo={corpo} rodape={children} />
+  );
+}
+
+// Bloco do painel de informações do modal: título pequeno com ícone.
+const ICONES: Record<string, React.ReactNode> = {
+  relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  pessoa: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+  alvo: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" /></>,
+  caminhao: <><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7z" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
+  nota: <><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
+  doc: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></>,
+};
+function Bloco({ icone, titulo, children }: { icone: string; titulo: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border border-slate-200 p-3">
+      <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>{ICONES[icone]}</svg>{titulo}
+      </p>
+      <div className="space-y-0.5 text-sm text-slate-800">{children}</div>
+    </div>
   );
 }

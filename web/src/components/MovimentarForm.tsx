@@ -32,7 +32,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
   const [obs, setObs] = useState("");
   const [itens, setItens] = useState<ItemForm[]>([itemVazio()]);
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null); // só erros (ok: false)
-  const [sucesso, mostrarSucesso] = useSucesso();
+  const [sucesso, mostrarSucesso, classeSucesso] = useSucesso();
   const [enviando, setEnviando] = useState(false);
 
   const cliente = tipo === "SAIDA_CLIENTE" || tipo === "DEVOLUCAO_CLIENTE";
@@ -241,7 +241,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
       </label>
 
       {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
-      {sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
+      {sucesso && <p role="status" className={`text-sm text-green-700 ${classeSucesso}`}>{sucesso}</p>}
       <div className="flex gap-2">
         <button className="btn" disabled={enviando}>{enviando ? "Salvando..." : "Registrar"}</button>
         <button type="button" className="btn-sec" onClick={cancelar} disabled={enviando}>Cancelar</button>

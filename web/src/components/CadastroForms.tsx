@@ -70,10 +70,12 @@ export function NovoProduto({ categorias }: { categorias: Opt[] }) {
   const [min, setMin] = useState(0);
   const [usaChip, setUsaChip] = useState(false);
   const [rede, setRede] = useState("");
+  const [valor, setValor] = useState("");
+  const [peso, setPeso] = useState("");
   const comChip = catUsaChip(categorias, cat);
   const { erro, salvar } = useSalvar();
   return (
-    <form className="flex flex-wrap items-end gap-2" onSubmit={async (e) => { e.preventDefault(); await salvar(() => supabaseBrowser().from("produto").insert({ nome, categoria_id: cat || null, estoque_minimo: min, usa_chip: comChip && usaChip, chip_rede: comChip ? rede || null : null })); setNome(""); }}>
+    <form className="flex flex-wrap items-end gap-2" onSubmit={async (e) => { e.preventDefault(); await salvar(() => supabaseBrowser().from("produto").insert({ nome, categoria_id: cat || null, estoque_minimo: min, usa_chip: comChip && usaChip, chip_rede: comChip ? rede || null : null, valor_unitario: decimal(valor), peso_kg: decimal(peso) })); setNome(""); setValor(""); setPeso(""); }}>
       <label className="text-sm">Novo item<input className="campo mt-1" value={nome} onChange={(e) => setNome(e.target.value)} required /></label>
       <label className="text-sm">Categoria
         <select className="campo mt-1" value={cat} onChange={(e) => setCat(Number(e.target.value))} required>
@@ -81,6 +83,7 @@ export function NovoProduto({ categorias }: { categorias: Opt[] }) {
         </select></label>
       <label className="flex flex-col text-sm">Mínimo<input type="number" min={0} className="campo mt-1 w-24" value={min} onChange={(e) => setMin(Number(e.target.value))} /></label>
       {comChip && <CamposChip usaChip={usaChip} setUsaChip={setUsaChip} rede={rede} setRede={setRede} />}
+      <CamposDC valor={valor} setValor={setValor} peso={peso} setPeso={setPeso} />
       <button className="btn">Adicionar</button>{erro && <span className="text-xs text-marca-700">{erro}</span>}
     </form>
   );
@@ -141,6 +144,52 @@ export function ProdutosTabela({ produtos, categorias: cats }: { produtos: Produ
   );
 }
 
+// Valor unitário (R$) e peso (kg) do item: usados na Declaração de conteúdo. Aceita vírgula; vazio = sem valor.
+const decimal = (t: string) => { const v = t.trim().replace(/\./g, "").replace(",", "."); return v === "" || !Number.isFinite(Number(v)) ? null : Number(v); };
+function CamposDC({ valor, setValor, peso, setPeso }: { valor: string; setValor: (v: string) => void; peso: string; setPeso: (v: string) => void }) {
+  return (
+    <>
+      <label className="flex flex-col text-sm">Valor unitário (R$)<input className="campo mt-1 w-28" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
+      <label className="flex flex-col text-sm">Peso (kg)<input className="campo mt-1 w-24" inputMode="decimal" placeholder="0,000" value={peso} onChange={(e) => setPeso(e.target.value)} /></label>
+    </>
+  );
+}
+
+// Dados da empresa (remetente da Declaração de conteúdo): empresa_config, linha id=1. Só o admin edita.
+export function DadosEmpresa({ inicial }: { inicial: Record<string, string> }) {
+  const router = useRouter();
+  const [v, setV] = useState<Record<string, string>>(inicial);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState(false);
+  const campos: [string, string, string][] = [["nome", "Nome / razão social", "sm:col-span-2"], ["cnpj", "CNPJ", ""], ["cep", "CEP", ""],
+    ["endereco", "Endereço", "sm:col-span-2"], ["cidade", "Cidade", ""], ["uf", "UF", ""]];
+  return (
+    <form className="grid gap-2 sm:grid-cols-4" onSubmit={async (e) => {
+      e.preventDefault();
+      if (ocupado) return;
+      setOcupado(true); setErro(""); setOk(false);
+      let error: { message: string } | null = null;
+      try { ({ error } = await supabaseBrowser().from("empresa_config").update(v).eq("id", 1)); } catch { error = { message: "Sem conexão com o servidor." }; }
+      setOcupado(false);
+      if (error) return setErro(error.message);
+      setOk(true); setTimeout(() => setOk(false), 4000);
+      router.refresh();
+    }}>
+      {campos.map(([k, n, c]) => (
+        <label key={k} className={`text-sm ${c}`}>{n}
+          <input className="campo mt-1" value={v[k] ?? ""} maxLength={k === "uf" ? 2 : undefined} onChange={(e) => setV({ ...v, [k]: k === "uf" ? e.target.value.toUpperCase() : e.target.value })} />
+        </label>
+      ))}
+      <div className="flex items-center gap-2 sm:col-span-4">
+        <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Salvar dados da empresa"}</button>
+        {ok && <span className="text-sm text-green-700">Dados salvos.</span>}
+        {erro && <span className="text-xs text-marca-700">{erro}</span>}
+      </div>
+    </form>
+  );
+}
+
 function EditarItem({ p, categorias, fechar }: { p: Produto; categorias: Opt[]; fechar: () => void }) {
   const [nome, setNome] = useState(p.nome);
   const [cat, setCat] = useState<number | "">(p.categoria_id ?? "");
@@ -149,6 +198,8 @@ function EditarItem({ p, categorias, fechar }: { p: Produto; categorias: Opt[]; 
   const [usaChip, setUsaChip] = useState(!!p.usa_chip);
   const [rede, setRede] = useState(p.chip_rede ?? "");
   const [ativo, setAtivo] = useState(p.ativo !== false);
+  const [valor, setValor] = useState(p.valor_unitario != null ? String(p.valor_unitario).replace(".", ",") : "");
+  const [peso, setPeso] = useState(p.peso_kg != null ? String(p.peso_kg).replace(".", ",") : "");
   const comChip = catUsaChip(categorias, cat);
   const [erro, setErro] = useState("");
   const router = useRouter();
@@ -156,6 +207,7 @@ function EditarItem({ p, categorias, fechar }: { p: Produto; categorias: Opt[]; 
     e.preventDefault();
     const { error } = await supabaseBrowser().from("produto").update({
       nome: nome.trim(), categoria_id: cat || null, fabricante: fab.trim() || null, estoque_minimo: min, usa_chip: comChip && usaChip, chip_rede: comChip ? rede || null : null, ativo,
+      valor_unitario: decimal(valor), peso_kg: decimal(peso),
     }).eq("id", p.id);
     if (error) return setErro(error.code === "23505" ? "Já existe um item com esse nome" : error.message);
     fechar(); router.refresh();
@@ -169,6 +221,7 @@ function EditarItem({ p, categorias, fechar }: { p: Produto; categorias: Opt[]; 
         </select></label>
       <label>Fabricante<input className="campo mt-1" value={fab} onChange={(e) => setFab(e.target.value)} /></label>
       <label className="flex flex-col">Mínimo<input type="number" min={0} className="campo mt-1 w-20" value={min} onChange={(e) => setMin(Number(e.target.value))} /></label>
+      <CamposDC valor={valor} setValor={setValor} peso={peso} setPeso={setPeso} />
       {comChip && <CamposChip usaChip={usaChip} setUsaChip={setUsaChip} rede={rede} setRede={setRede} />}
       <label className="flex items-center gap-1 pb-2"><input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Ativo</label>
       <button className="btn">Salvar</button>

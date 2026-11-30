@@ -1,19 +1,21 @@
-export type Perfil = "admin" | "operador" | "tecnico" | "consulta" | "agendamento";
+export type Perfil = "admin" | "operador" | "lider_estoque" | "tecnico" | "consulta" | "agendamento";
+// Operador ou líder de estoque: o líder tem tudo do operador (e conclui o envio com a NF).
+export const ehOperador = (p: string) => p === "operador" || p === "lider_estoque";
 
 // "Ver como" do administrador (view minha_visualizacao). perfil_real é o da tabela usuario; o perfil efetivo vai em Usuario.perfil.
 export type Visao = {
   perfil_real: Perfil; perfil: Perfil; simulando: boolean; local_id: number | null; local_nome: string | null;
-  tecnico_id: number | null; tecnico_nome: string | null; locais_operaveis: number[] | null;
+  tecnico_id: number | null; tecnico_nome: string | null; locais_operaveis: number[] | null; deve_trocar_senha?: boolean;
 };
 // perfil = perfil EFETIVO (o simulado, quando o administrador está vendo como outro perfil).
-export type Usuario = { id: string; nome: string; email: string; perfil: Perfil; ativo: boolean; visao?: Visao | null };
+export type Usuario = { id: string; nome: string; email: string; perfil: Perfil; ativo: boolean; deve_trocar_senha?: boolean; visao?: Visao | null };
 export type Vinculo = "pj" | "clt";
 export type Tecnico = { id: number; nome: string; vinculo: Vinculo; usuario_id: string | null; ativo: boolean };
 export type Local = {
   id: number; nome: string; tipo: "estoque" | "tecnico"; tecnico_id: number | null; base_id: number | null;
   tecnico?: { nome: string; vinculo: Vinculo; usuario_id: string | null } | null;
 };
-export type Produto = { id: number; nome: string; categoria_id: number | null; fabricante: string | null; estoque_minimo: number; usa_chip?: boolean; chip_tipo?: string | null; chip_rede?: string | null; ativo?: boolean; kit_escolha_obrigatoria?: boolean; categoria?: { nome: string } | null };
+export type Produto = { id: number; nome: string; categoria_id: number | null; fabricante: string | null; estoque_minimo: number; usa_chip?: boolean; chip_tipo?: string | null; chip_rede?: string | null; ativo?: boolean; kit_escolha_obrigatoria?: boolean; valor_unitario?: number | null; peso_kg?: number | null; categoria?: { nome: string } | null };
 export type Unidade = { id: number; nome: string; cliente_id: number; ativo?: boolean; cliente?: { nome: string; ativo?: boolean } | null };
 export const nomeUnidade = (u: Unidade) => `${u.cliente?.nome ?? ""} - ${u.nome}`;
 // Kit do item (item_associado): opcional vem desmarcado; mesmo grupo = escolha de um só (ex.: Case).
@@ -72,7 +74,7 @@ export const TIPOS_PEDIDO: Record<string, string> = {
 };
 // solicitacao_acoes.situacao (em_transito/recebido seguem a transferência gerada).
 export const SITUACOES: Record<string, string> = {
-  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
+  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", aguardando_nf: "Aguardando NF", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
 };
 export type Pedido = {
   id: number; tipo: string; status: string; origem_id: number | null; destino_id: number | null; unidade_id: number | null;
@@ -81,7 +83,7 @@ export type Pedido = {
   prazo?: string | null; sla_dias?: number | null; sla_data?: string | null; endereco_indefinido?: boolean | null;
   envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
   envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
-  cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null;
+  cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null; destinatario_documento?: string | null;
   solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; produto: { nome: string; usa_chip: boolean } | null }[];
   solicitacao_dedicado: { unidade_id: number }[];
 };
@@ -89,13 +91,17 @@ export type Pedido = {
 export type ItemFaltando = { produto_id: number; nome: string; condicao: string | null; pedido: number; livre: number; falta: number };
 export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean; pode_atender: boolean; pode_cancelar: boolean; em_compra?: boolean; itens_faltando?: ItemFaltando[]; responsavel_id?: string | null; responsavel_nome?: string | null;
   finalizado_por_nome?: string | null; finalizado_em?: string | null; cancelado_por_nome?: string | null; cancelado_em?: string | null; movimentacao_id?: number | null; chamado_url?: string | null; codigo_rastreio?: string | null;
-  sou_responsavel?: boolean; pode_trocar_responsavel?: boolean; aceita_em_compra?: boolean };
+  sou_responsavel?: boolean; pode_trocar_responsavel?: boolean; aceita_em_compra?: boolean;
+  pode_concluir_separacao?: boolean; pode_concluir_envio?: boolean; nf_numero?: string | null; nf_arquivo?: string | null;
+  nf_anexada_por_nome?: string | null; nf_anexada_em?: string | null; separado_por_nome?: string | null; separado_em?: string | null;
+  sla_cumprido?: boolean | null; pode_editar_envio?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",
   operador: "Operador de estoque",
+  lider_estoque: "Líder de estoque",
   tecnico: "Técnico",
   consulta: "Consulta",
   agendamento: "Agendamento (consulta e pede transferência)",

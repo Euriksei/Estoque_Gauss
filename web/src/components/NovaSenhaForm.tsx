@@ -1,11 +1,12 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabaseBrowser } from "@/lib/supabase/client";
+import { rpcSeguro, supabaseBrowser } from "@/lib/supabase/client";
 import { CampoSenha } from "@/components/CampoSenha";
 
 // Formulário de nova senha, usado na redefinição (link do e-mail) e na troca de senha de quem está logado.
-export function NovaSenhaForm({ depois }: { depois: string }) {
+// temporaria: troca obrigatória (senha definida pelo admin); depois de trocar, limpa o flag (senha_trocada) e vai para o início.
+export function NovaSenhaForm({ depois, temporaria }: { depois: string; temporaria?: boolean }) {
   const router = useRouter();
   const [senha, setSenha] = useState("");
   const [confirma, setConfirma] = useState("");
@@ -16,12 +17,21 @@ export function NovaSenhaForm({ depois }: { depois: string }) {
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     setMsg("");
+    if (senha.length < 6) {
+      setMsg("A senha precisa ter pelo menos 6 caracteres.");
+      return;
+    }
     if (senha !== confirma) {
       setMsg("As senhas não são iguais.");
       return;
     }
     setCarregando(true);
-    const { error } = await supabaseBrowser().auth.updateUser({ password: senha });
+    let error: { code?: string } | null = null;
+    try { ({ error } = await supabaseBrowser().auth.updateUser({ password: senha })); } catch { error = { code: "rede" }; }
+    if (!error && temporaria) {
+      const r = await rpcSeguro("senha_trocada");
+      if (r.error) { setCarregando(false); setMsg(`A senha foi trocada, mas não deu para liberar o acesso: ${r.error.message}. Recarregue a página.`); return; }
+    }
     setCarregando(false);
     if (error) {
       setMsg(

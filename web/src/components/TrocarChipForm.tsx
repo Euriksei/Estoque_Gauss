@@ -46,7 +46,7 @@ export function TrocarChipForm({ locais, modulos }: { locais: Local[]; modulos: 
   const [obs, setObs] = useState("");
   const [msg, setMsg] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const [sucesso, mostrarSucesso] = useSucesso();
+  const [sucesso, mostrarSucesso, classeSucesso] = useSucesso();
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
@@ -110,7 +110,7 @@ export function TrocarChipForm({ locais, modulos }: { locais: Local[]; modulos: 
       </p>
       <div className="flex items-center gap-3 sm:col-span-2">
         <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Registrar troca de chip"}</button>
-        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
+        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className={`text-sm text-green-700 ${classeSucesso}`}>{sucesso}</p>}
       </div>
     </form>
   );
@@ -129,7 +129,7 @@ export function TrocarChipsEntreForm({ locais, equipamentos }: { locais: Local[]
   const [obs, setObs] = useState("");
   const [msg, setMsg] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const [sucesso, mostrarSucesso] = useSucesso();
+  const [sucesso, mostrarSucesso, classeSucesso] = useSucesso();
   const redeA = equipamentos.find((m) => m.id === a)?.chip_rede;
   const nomeA = equipamentos.find((m) => m.id === a)?.nome ?? "A";
   const nomeB = equipamentos.find((m) => m.id === b)?.nome ?? "B";
@@ -197,7 +197,7 @@ export function TrocarChipsEntreForm({ locais, equipamentos }: { locais: Local[]
       </label>
       <div className="flex items-center gap-3 sm:col-span-2">
         <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Trocar chips"}</button>
-        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
+        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className={`text-sm text-green-700 ${classeSucesso}`}>{sucesso}</p>}
       </div>
     </form>
   );

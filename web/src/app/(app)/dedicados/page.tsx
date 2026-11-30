@@ -1,8 +1,10 @@
+import { Ajuda } from "@/components/Ajuda";
+import { AJUDA } from "@/components/AjudaTextos";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getCatalogo, getLocais, getTecnicos, getUsuario } from "@/lib/dados";
 import { DedicadoAcoes } from "@/components/DedicadoAcoes";
-import { TIPOS, STATUS, nomeItem, nomeUnidade } from "@/lib/types";
+import { TIPOS, STATUS, ehOperador, nomeItem, nomeUnidade } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +31,12 @@ export default async function Dedicados() {
   const posicoes = (pos.data ?? []) as Pos[];
   const historico = (hist.data ?? []) as Hist[];
   const operaveisIds = new Set(operaveis.map((l) => l.id));
-  const podeMover = usuario.perfil === "admin" || usuario.perfil === "operador" || usuario.perfil === "tecnico";
+  const podeMover = usuario.perfil === "admin" || ehOperador(usuario.perfil) || usuario.perfil === "tecnico";
   const unidadesComItens = [...new Set([...posicoes.map((p) => p.unidade_id), ...historico.map((h) => h.unidade_id)])];
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-bold text-marinho-900">Itens dedicados a clientes</h1>
-      <p className="text-sm text-slate-600">Itens reservados para um cliente ficam fora do estoque livre. Aqui você acompanha onde está cada um, do estoque até a entrega. Depois de dedicado, o item só se movimenta por esta tela, e vai sempre o dedicado inteiro da unidade naquele local: transferir para outro estoque ou enviar ao cliente.</p>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Itens dedicados a clientes <Ajuda titulo="Dedicados">{AJUDA.dedicados}</Ajuda></h1>
       {unidadesComItens.length === 0 && <p className="text-sm text-slate-500">Nenhum item dedicado ainda. Para criar um, use "Dedicado para" no ajuste em Registrar.</p>}
       {unidadesComItens.map((u) => (
         <div key={u} className="card space-y-3">

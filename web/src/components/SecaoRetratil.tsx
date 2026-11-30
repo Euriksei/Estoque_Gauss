@@ -1,4 +1,5 @@
 "use client";
+import { Retratil } from "@/components/CardVisualizacao";
 import { useEffect, useState } from "react";
 
 // Seção com título clicável (seta + contagem). Lembra aberto/fechado no localStorage.
@@ -17,10 +18,10 @@ export function SecaoRetratil({ id, titulo, total, inicial, forcar, children }: 
   return (
     <section className="space-y-3">
       <button type="button" className="flex items-center gap-2 text-left font-medium" aria-expanded={forcar || aberta} onClick={alternar}>
-        <span className="w-3 text-xs text-slate-500">{forcar || aberta ? "▾" : "▸"}</span>
+        <span className={`w-3 text-xs text-slate-500 transition-transform duration-200 ease-out motion-reduce:transition-none ${forcar || aberta ? "rotate-90" : ""}`}>▸</span>
         {titulo} <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{total}</span>
       </button>
-      {(forcar || aberta) && children}
+      <Retratil aberto={!!(forcar || aberta)}><div className="space-y-3 pt-1">{children}</div></Retratil>
     </section>
   );
 }

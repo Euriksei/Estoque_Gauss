@@ -2,9 +2,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { PERFIS, type Local, type Perfil, type Usuario } from "@/lib/types";
+import { SenhaTemporaria } from "@/components/SenhaTemporaria";
+import { ehOperador, PERFIS, type Local, type Perfil, type Usuario } from "@/lib/types";
 
-export function UsuarioLinha({ u, locais, meusLocais, mostrarEstoque = true }: { u: Usuario; locais: Local[]; meusLocais: number[]; mostrarEstoque?: boolean }) {
+export function UsuarioLinha({ u, locais, meusLocais, mostrarEstoque = true, eu }: { u: Usuario; locais: Local[]; meusLocais: number[]; mostrarEstoque?: boolean; eu?: string }) {
   const router = useRouter();
   const [erro, setErro] = useState("");
   const sb = supabaseBrowser();
@@ -19,7 +20,10 @@ export function UsuarioLinha({ u, locais, meusLocais, mostrarEstoque = true }: {
 
   return (
     <tr className="align-top">
-      <td className="td"><div className="font-medium">{u.nome}</div><div className="text-xs text-slate-500">{u.email}</div></td>
+      <td className="td"><div className="font-medium">{u.nome}</div><div className="text-xs text-slate-500">{u.email}</div>
+        {/* O admin troca a própria senha em "Trocar senha"; aqui só a dos outros. */}
+        {eu && u.id !== eu && <SenhaTemporaria usuarioId={u.id} nome={u.nome} />}
+        {u.deve_trocar_senha && <div className="text-xs text-amber-700">Senha temporária: troca no próximo acesso</div>}</td>
       <td className="td">
         <select className="campo w-auto" value={u.perfil} onChange={(e) => rodar(sb.from("usuario").update({ perfil: e.target.value as Perfil }).eq("id", u.id))}>
           {Object.entries(PERFIS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -32,7 +36,7 @@ export function UsuarioLinha({ u, locais, meusLocais, mostrarEstoque = true }: {
         {!mostrarEstoque && erro && <div className="text-xs text-marca-700">{erro}</div>}
       </td>
       {mostrarEstoque && <td className="td">
-        {u.perfil === "operador" && locais.filter((l) => l.tipo === "estoque").map((l) => (
+        {ehOperador(u.perfil) && locais.filter((l) => l.tipo === "estoque").map((l) => (
           <label key={l.id} className="mr-3 inline-flex items-center gap-1 text-sm">
             <input type="checkbox" checked={meusLocais.includes(l.id)} onChange={(e) =>
               rodar(e.target.checked

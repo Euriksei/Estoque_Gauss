@@ -1,6 +1,6 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { getCatalogo, getLocais, getTecnicos, getUsuario } from "@/lib/dados";
-import { AssociadosEditor, ClientesLista, EstoqueMinimo, NovaUnidade, NovoCliente, NovoProduto, NovoTecnico, ProdutosTabela, TecnicoLinha } from "@/components/CadastroForms";
+import { DadosEmpresa, AssociadosEditor, ClientesLista, EstoqueMinimo, NovaUnidade, NovoCliente, NovoProduto, NovoTecnico, ProdutosTabela, TecnicoLinha } from "@/components/CadastroForms";
 import { Colapsavel } from "@/components/Colapsavel";
 import { nomeUnidade, type Produto } from "@/lib/types";
 
@@ -10,7 +10,7 @@ export default async function Cadastros() {
   const usuario = (await getUsuario())!;
   if (usuario.perfil !== "admin") return <p className="text-sm">Somente administradores.</p>;
   const sb = supabaseServer();
-  const [cat, c, k, tecnicos, { todos }, us, todosItens] = await Promise.all([
+  const [cat, c, k, tecnicos, { todos }, us, todosItens, { data: empresa }] = await Promise.all([
     getCatalogo(),
     sb.from("cliente").select("id, nome, ativo").order("nome"),
     sb.from("categoria").select("id, nome").order("nome"),
@@ -19,12 +19,18 @@ export default async function Cadastros() {
     sb.from("usuario").select("id, nome, email").eq("ativo", true).order("nome"),
     // Cadastros lista também os inativos (reativar pelo Editar).
     sb.from("produto").select("*, categoria(nome)").order("nome"),
+    sb.from("empresa_config").select("nome,endereco,cidade,uf,cep,cnpj").eq("id", 1).maybeSingle(),
   ]);
   const usuarios = (us.data ?? []) as { id: string; nome: string; email: string }[];
   const clientes = c.data ?? [];
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold text-marinho-900">Cadastros</h1>
+      <section className="card space-y-3">
+        <h2 className="font-medium">Dados da empresa (remetente da DC)</h2>
+        <p className="text-sm text-slate-600">Aparecem como remetente na Declaração de conteúdo dos envios.</p>
+        <DadosEmpresa inicial={{ nome: "", endereco: "", cidade: "", uf: "", cep: "", cnpj: "", ...((empresa ?? {}) as Record<string, string>) }} />
+      </section>
       <section className="card space-y-3">
         <h2 className="font-medium">Clientes e unidades</h2>
         {/* Os formulários de criar começam fechados e só abrem no botão. */}

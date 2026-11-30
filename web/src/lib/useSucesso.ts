@@ -5,12 +5,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // Mensagens de erro não usam isto: ficam até a pessoa corrigir ou fechar.
 export function useSucesso(ms = 4000) {
   const [texto, setTexto] = useState("");
+  const [saindo, setSaindo] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const timerSaida = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const limpar = () => { if (timer.current) clearTimeout(timer.current); if (timerSaida.current) clearTimeout(timerSaida.current); };
+  useEffect(() => limpar, []);
   const mostrar = useCallback((t: string) => {
-    if (timer.current) clearTimeout(timer.current);
-    setTexto(t);
-    timer.current = setTimeout(() => setTexto(""), ms);
+    limpar();
+    setTexto(t); setSaindo(false);
+    timerSaida.current = setTimeout(() => setSaindo(true), Math.max(0, ms - 180)); // fade de saída antes de sumir
+    timer.current = setTimeout(() => { setTexto(""); setSaindo(false); }, ms);
   }, [ms]);
-  return [texto, mostrar] as const;
+  // classe: anima a entrada (pop) e a saída (fade-out); use no elemento da mensagem.
+  const classe = saindo ? "animate-fade-out motion-reduce:animate-none" : "animate-pop motion-reduce:animate-none";
+  return [texto, mostrar, classe] as const;
 }

@@ -8,10 +8,15 @@
   ::selection { @apply bg-marca-100; }
 }
 
+/* Movimento reduzido: anula animações e transições (o conteúdo aparece direto). */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
+
 @layer components {
   .campo { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm transition placeholder:text-slate-400 focus:border-marinho-700 focus:outline-none focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100; }
-  .btn { @apply inline-flex items-center justify-center rounded-lg bg-marca-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-marca-700 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-sec { @apply inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm transition hover:border-marinho-700 hover:bg-slate-50 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn { @apply inline-flex items-center justify-center rounded-lg bg-marca-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition duration-150 ease-out hover:bg-marca-700 active:scale-[.98] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-sec { @apply inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm transition duration-150 ease-out hover:border-marinho-700 hover:bg-slate-50 active:scale-[.98] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50; }
   .th { @apply bg-slate-100 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600; }
   .td { @apply px-3 py-2 text-sm; }
   .card { @apply rounded-xl border border-slate-200 bg-white p-5 shadow-card; }

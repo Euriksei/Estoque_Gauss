@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { PERFIS, VINCULOS, type Perfil, type Tecnico } from "@/lib/types";
+import { PERFIS, VINCULOS, ehOperador, type Perfil, type Tecnico } from "@/lib/types";
 
 // Aplica (ou desfaz, com perfil null) o "Ver como" e recarrega o app com os menus e telas do perfil efetivo.
 async function aplicar(router: ReturnType<typeof useRouter>, p: { perfil: Perfil | null; local_id?: number | null; tecnico_id?: number | null }) {
@@ -24,7 +24,7 @@ export function VerComoForm({ estoques, tecnicos, atual }: {
   const [tecnico, setTecnico] = useState<number | "">(atual.tecnico_id ?? "");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const pedeLocal = perfil === "operador" || perfil === "agendamento" || perfil === "consulta";
+  const pedeLocal = ehOperador(perfil) || perfil === "agendamento" || perfil === "consulta";
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();

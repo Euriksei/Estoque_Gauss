@@ -1,10 +1,8 @@
 "use client";
-import { useState } from "react";
 
-// Número do chamado (HW-xxxx tirado do link) em destaque no cabeçalho do card: abre o link e copia o número.
+// Número do chamado (HW-xxxx tirado do link) em destaque no cabeçalho do card: abre o link (sem botão de copiar).
 // Fica dentro do <summary>: os cliques não abrem nem fecham o card.
 export function ChamadoPilula({ url }: { url: string | null }) {
-  const [copiado, setCopiado] = useState(false);
   const hw = url?.match(/HW-?\d+/i)?.[0].toUpperCase().replace(/^HW-?/, "HW-");
   if (!url) return <span className="rounded-full bg-slate-100 px-3 py-1 font-mono text-sm font-semibold text-slate-500">Sem chamado</span>;
   const parar = (e: React.MouseEvent) => e.stopPropagation();
@@ -17,14 +15,6 @@ export function ChamadoPilula({ url }: { url: string | null }) {
         </svg>
         # {hw ?? "Abrir chamado"}
       </a>
-      {hw && (
-        <button type="button" title="Copiar o número" aria-label={`Copiar ${hw}`}
-          className="border-l border-marinho-700 px-2 py-1 text-xs font-sans font-medium hover:bg-slate-50"
-          onClick={(e) => {
-            e.preventDefault(); e.stopPropagation();
-            try { void navigator.clipboard?.writeText(hw).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 1500); }); } catch { /* sem área de transferência */ }
-          }}>{copiado ? "Copiado" : "Copiar"}</button>
-      )}
     </span>
   );
 }

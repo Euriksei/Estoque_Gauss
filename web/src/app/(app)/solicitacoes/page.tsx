@@ -10,6 +10,8 @@ import { PedidoCard } from "@/components/PedidoCard";
 import { SecaoRetratil } from "@/components/SecaoRetratil";
 import { SoAsMinhas } from "@/components/SoAsMinhas";
 import { AceitarEmCompra, ResponsavelMenu } from "@/components/ResponsavelSelect";
+import { AbrirNf, ConcluirEnvio } from "@/components/ConcluirEnvio";
+import { LinkDeclaracao } from "@/components/LinkDeclaracao";
 import { NovaSolicitacao, type SaldoLivre } from "@/components/SolicitacaoForm";
 import type { DedicadoNoLocal } from "@/components/TransferenciaForm";
 import { hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
@@ -41,26 +43,26 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
   const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
   const ULTIMAS = 30;
-  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel";
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em";
   const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
     getLocais(usuario), getCatalogo(),
-    solic().in("status", ["aberta", "em_producao"]),
-    solic().not("status", "in", "(aberta,em_producao,cancelada)").limit(ULTIMAS),
+    solic().in("status", ["aberta", "em_producao", "aguardando_nf"]),
+    solic().not("status", "in", "(aberta,em_producao,aguardando_nf,cancelada)").limit(ULTIMAS),
     solic().eq("status", "cancelada").limit(ULTIMAS),
-    acoesQ().in("status", ["aberta", "em_producao"]),
-    acoesQ().not("status", "in", "(aberta,em_producao,cancelada)").limit(ULTIMAS),
+    acoesQ().in("status", ["aberta", "em_producao", "aguardando_nf"]),
+    acoesQ().not("status", "in", "(aberta,em_producao,aguardando_nf,cancelada)").limit(ULTIMAS),
     acoesQ().eq("status", "cancelada").limit(ULTIMAS),
     sb.from("dedicados_posicao").select("unidade_id,local_id,produto_id,condicao,quantidade").eq("situacao", "em_local"),
     getTecnicos(),
-    sb.from("usuario").select("id,nome").eq("ativo", true).in("perfil", ["admin", "operador"]).order("nome"),
+    sb.from("usuario").select("id,nome").eq("ativo", true).in("perfil", ["admin", "operador", "lider_estoque"]).order("nome"),
     sb.from("saldo").select("local_id,produto_id,condicao,quantidade").is("reservado_unidade_id", null).gt("quantidade", 0),
   ]);
   const erroCarga = [pAtivas, pConcl, pCanc, aAtivas].find((r) => r.error)?.error?.message;
   const pedidos = [pAtivas, pConcl, pCanc].flatMap((r) => (r.data ?? []) as unknown as Pedido[]);
   const acao = new Map([aAtivas, aConcl, aCanc].flatMap((r) => (r.data ?? []) as unknown as AcoesPedido[]).map((a) => [a.id, a]));
-  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
+  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao", "aguardando_nf"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
   const dedicados = (ded.data ?? []) as DedicadoNoLocal[];
   const prod = new Map(cat.produtos.map((p) => [p.id, p]));
   const nomeUn = new Map(cat.todasUnidades.map((u) => [u.id, nomeUnidade(u)]));
@@ -75,14 +77,14 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const grupos = [
     { titulo: "Pendentes", sit: ["aberta", "em_compra"] },
     { titulo: "Em produção", sit: ["em_producao"] },
+    { titulo: "Aguardando NF", sit: ["aguardando_nf"] },
     { titulo: "Concluídas", sit: ["atendida", "em_transito", "recebido"] },
     { titulo: "Canceladas", sit: ["cancelada"] },
   ];
 
   return (
     <div className="space-y-5">
-      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações de envio ao cliente <Ajuda titulo="Solicitações">{AJUDA.solicitacoes}</Ajuda></h1>
-      <p className="text-sm text-slate-600">O agendamento (ou o administrador) pede um envio de dispositivo ao cliente ou a separação de itens para um técnico retirar, sempre do estoque livre. O estoque aceita e atende.</p>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações <Ajuda titulo="Solicitações">{AJUDA.solicitacoes}</Ajuda></h1>
       {(usuario.perfil === "agendamento" || usuario.perfil === "admin") && (
         <NovaSolicitacao produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldoLivre.data ?? []) as SaldoLivre[]} />
       )}
@@ -111,21 +113,31 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               const modulos = s.solicitacao_item.filter((i) => i.produto?.usa_chip && !i.condicao).map((i) => ({ id: i.id, nome: i.produto?.nome ?? "" }));
               const sou = !!a?.responsavel_id && a.responsavel_id === usuario.id;
               // Só o responsável encerra (sem responsável, quem encerra assume). Os outros veem o aviso e o Assumir.
-              const outroResponsavel = sit === "em_producao" && !a?.pode_atender && !!a?.responsavel_id && !sou && !!a?.pode_trocar_responsavel;
+              const envioDisp = s.tipo === "envio_dispositivo";
+              const outroResponsavel = sit === "em_producao" && !a?.pode_atender && !a?.pode_concluir_separacao && !!a?.responsavel_id && !sou && !!a?.pode_trocar_responsavel;
+              // Declaração de conteúdo: envio em aguardando NF ou concluído.
+              const dc = envioDisp && (sit === "aguardando_nf" || sit === "atendida");
               return (
                 <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
                   nomeTecnico={nomeTec} faltando={a?.itens_faltando} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={sou} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
+                  separadoPor={a?.separado_por_nome} separadoEm={a?.separado_em}
+                  nf={a?.nf_arquivo ? <><AbrirNf caminho={a.nf_arquivo} numero={a.nf_numero} />{a.nf_anexada_por_nome && <p className="text-xs text-slate-600">anexada por {a.nf_anexada_por_nome}</p>}</> : a?.nf_numero ? <strong>NF {a.nf_numero}</strong> : undefined}
+                  acaoCard={dc && sit === "aguardando_nf" ? <LinkDeclaracao id={s.id} icone /> : undefined}
                   responsavelNode={<ResponsavelMenu id={s.id} nome={a?.responsavel_nome ?? null} atual={a?.responsavel_id ?? null} eu={usuario.id} souEu={sou}
-                    podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao"].includes(sit)} usuarios={(elegiveis.data ?? []) as { id: string; nome: string }[]} />}
+                    podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "aguardando_nf"].includes(sit)} usuarios={(elegiveis.data ?? []) as { id: string; nome: string }[]} />}
                   de={retirar ? cliente : s.origem_id ? nomeLocal.get(s.origem_id) ?? "?" : "?"}
                   para={retirar ? (s.destino_id ? nomeLocal.get(s.destino_id) ?? "?" : "?") : s.tipo === "separacao_retirada" ? `retirada para ${cliente}` : cliente}>
                   {a?.pode_aceitar && sit !== "em_compra" && <Acao fn="aceitar_solicitacao" args={{ p_id: s.id }} texto="Aceitar" />}
                   {a?.pode_aceitar && sit === "em_compra" && <AceitarEmCompra id={s.id} />}
                   {a?.em_compra && !a.pode_aceitar && <span className="inline-flex items-center gap-2"><span className="text-xs text-slate-500">Aguardando chegada do item no estoque</span><button type="button" className="inline-flex cursor-not-allowed items-center rounded-lg bg-slate-200 px-4 py-2 text-sm font-semibold text-slate-500" disabled>Aceitar</button></span>}
-                  {a?.pode_atender && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} />}
+                  {dc && <LinkDeclaracao id={s.id} />}
+                  {a?.pode_concluir_separacao && <Acao fn="concluir_separacao" args={{ p_solicitacao: s.id }} texto="Separação concluída" />}
+                  {a?.pode_concluir_envio && <ConcluirEnvio id={s.id} enderecoIndefinido={!!s.endereco_indefinido} />}
+                  {sit === "aguardando_nf" && !a?.pode_concluir_envio && <span className="text-xs text-slate-600">Aguardando NF: só o líder de estoque ou o administrador conclui</span>}
+                  {a?.pode_atender && !envioDisp && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} />}
                   {outroResponsavel && (
                     <span className="inline-flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-600">Só o responsável ({a?.responsavel_nome ?? "-"}) pode encerrar</span>
+                      <span className="text-xs text-slate-600">Só o responsável ({a?.responsavel_nome ?? "-"}) pode {envioDisp ? "concluir a separação" : "encerrar"}</span>
                       <Acao fn="definir_responsavel" args={{ p_solicitacao: s.id, p_usuario: usuario.id }} texto="Assumir" secundario />
                     </span>
                   )}
