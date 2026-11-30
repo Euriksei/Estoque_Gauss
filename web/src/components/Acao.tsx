@@ -2,11 +2,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
+import { avisarEAtualizar } from "@/lib/etapa";
 
 // Botão que chama uma função do banco e atualiza a página.
 // bloqueado: botão desabilitado com a dica ao lado (ex.: "Marque todos os itens").
-export function Acao({ fn, args, texto, confirmar, pedirMotivo, secundario, bloqueado }: {
-  fn: string; args: Record<string, unknown>; texto: string; confirmar?: string; pedirMotivo?: boolean; secundario?: boolean; bloqueado?: string;
+// etapa: a ação muda a etapa da solicitação: fecha o modal, mostra o aviso na lista e atualiza.
+export function Acao({ fn, args, texto, confirmar, pedirMotivo, secundario, bloqueado, etapa }: {
+  fn: string; args: Record<string, unknown>; texto: string; confirmar?: string; pedirMotivo?: boolean; secundario?: boolean; bloqueado?: string; etapa?: string;
 }) {
   const router = useRouter();
   const [erro, setErro] = useState("");
@@ -22,7 +24,7 @@ export function Acao({ fn, args, texto, confirmar, pedirMotivo, secundario, bloq
         setOcupado(true);
         const { error } = await rpcSeguro(fn, { ...args, ...extra });
         setOcupado(false);
-        if (error) setErro(error.message); else { setErro(""); router.refresh(); }
+        if (error) setErro(error.message); else { setErro(""); if (etapa) avisarEAtualizar(etapa, () => router.refresh()); else router.refresh(); }
       }}>{ocupado ? "Salvando..." : texto}</button>
       {erro && <span className="ml-2 text-xs text-marca-700">{erro}</span>}
     </span>

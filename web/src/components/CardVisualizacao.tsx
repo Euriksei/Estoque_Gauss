@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TrajetoConteudo } from "@/components/Trajeto";
+import { EVENTO_ETAPA } from "@/lib/etapa";
 
 // Card sempre recolhido na lista; clicar em qualquer parte abre o modo visualização (modal grande no desktop,
 // tela cheia no celular) com o conteúdo completo, a linha do tempo (recolhível) e as ações num rodapé fixo.
@@ -28,9 +29,10 @@ export function CardVisualizacao({ cabecalho, cabecalhoModal, corpo, rodape, cla
     if (!aberto) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") fechar(); };
     document.addEventListener("keydown", esc);
+    window.addEventListener(EVENTO_ETAPA, fechar); // a etapa mudou: fecha e volta para a lista
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden"; // a rolagem fica dentro do modal
-    return () => { document.removeEventListener("keydown", esc); document.body.style.overflow = overflow; };
+    return () => { document.removeEventListener("keydown", esc); window.removeEventListener(EVENTO_ETAPA, fechar); document.body.style.overflow = overflow; };
   }, [aberto, fechar]);
   const attrs = Object.fromEntries(Object.entries(dados ?? {}).map(([k, v]) => [`data-${k}`, v]));
   const temRodape = Array.isArray(rodape) ? rodape.some(Boolean) : !!rodape;

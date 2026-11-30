@@ -25,6 +25,10 @@ const EV: Record<string, { cor: string; icone: string; titulo: string }> = {
   movimento: { cor: "bg-indigo-400", icone: "↦", titulo: "Movimento" },
   finalizada: { cor: "bg-emerald-500", icone: "✔", titulo: "Finalizada" },
   cancelada: { cor: "bg-red-500", icone: "✕", titulo: "Cancelada" },
+  separacao_concluida: { cor: "bg-teal-500", icone: "☑", titulo: "Separação concluída" },
+  envio_concluido: { cor: "bg-emerald-600", icone: "✉", titulo: "Envio concluído" },
+  retirada_confirmada: { cor: "bg-emerald-600", icone: "✔", titulo: "Retirada confirmada" },
+  voltou_etapa: { cor: "bg-amber-500", icone: "↩", titulo: "Voltou etapa" },
 };
 const SENTIDO = (tipo: string) => ["envio_dispositivo", "enviar_cliente", "enviar_dedicado"].includes(tipo) ? "Envio" : ["separacao_retirada", "retirar_dedicado"].includes(tipo) ? "Retirada" : "Transferência";
 
@@ -74,7 +78,7 @@ export function TrajetoConteudo({ solicitacaoId, movimentacaoId, cliente, semCab
   }, [solicitacaoId, movimentacaoId]);
 
   const aberta = eventos?.find((e) => e.evento === "aberta");
-  const fim = eventos?.find((e) => e.evento === "finalizada" || e.evento === "cancelada");
+  const fim = eventos?.find((e) => ["finalizada", "cancelada", "envio_concluido", "retirada_confirmada"].includes(e.evento));
   const primeiro = eventos?.[0];
   const slaOk = cab?.sla_data && cab.finalizado_em ? cab.finalizado_em.slice(0, 10) <= cab.sla_data : null;
 
@@ -103,7 +107,7 @@ export function TrajetoConteudo({ solicitacaoId, movimentacaoId, cliente, semCab
         {eventos && eventos.length > 0 && (
           <p className="mt-3 text-xs text-slate-600">
             {aberta ? `Aberta por ${aberta.usuario_nome ?? "-"} em ${dataHora(aberta.quando)}` : primeiro && `Registrado por ${primeiro.usuario_nome ?? "-"} em ${dataHora(primeiro.quando)}`}
-            {fim && ` · ${fim.evento === "finalizada" ? "Finalizada" : "Cancelada"} por ${fim.usuario_nome ?? "-"} em ${dataHora(fim.quando)}`}
+            {fim && ` · ${fim.evento === "cancelada" ? "Cancelada" : "Finalizada"} por ${fim.usuario_nome ?? "-"} em ${dataHora(fim.quando)}`}
           </p>
         )}
         {erro && <p className="mt-3 text-sm text-marca-700">{erro}</p>}

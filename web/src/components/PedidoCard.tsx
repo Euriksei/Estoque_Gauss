@@ -8,11 +8,11 @@ const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-di
 
 // Faixa à esquerda e badge por situação.
 const FAIXA: Record<string, string> = {
-  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
+  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
   recebido: "border-l-emerald-500", atendida: "border-l-emerald-500", cancelada: "border-l-red-300",
 };
 const BADGE: Record<string, string> = {
-  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
+  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
 

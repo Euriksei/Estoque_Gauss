@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro, supabaseBrowser } from "@/lib/supabase/client";
+import { avisarEAtualizar } from "@/lib/etapa";
 
 const BUCKET = "notas-fiscais";
 const MAX = 10 * 1024 * 1024;
@@ -52,7 +53,7 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
     setEtapa("");
     if (error) return setErro(error.message);
     setAberto(false);
-    router.refresh();
+    avisarEAtualizar(`Solicitação #${id} foi para Concluídas (envio concluído)`, () => router.refresh());
   }
 
   if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>Concluir envio</button>;

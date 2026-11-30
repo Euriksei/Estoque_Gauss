@@ -74,7 +74,7 @@ export const TIPOS_PEDIDO: Record<string, string> = {
 };
 // solicitacao_acoes.situacao (em_transito/recebido seguem a transferência gerada).
 export const SITUACOES: Record<string, string> = {
-  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", aguardando_nf: "Aguardando NF", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
+  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", aguardando_nf: "Aguardando NF", aguardando_retirada: "Aguardando retirada", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
 };
 export type Pedido = {
   id: number; tipo: string; status: string; origem_id: number | null; destino_id: number | null; unidade_id: number | null;
@@ -94,7 +94,7 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   sou_responsavel?: boolean; pode_trocar_responsavel?: boolean; aceita_em_compra?: boolean;
   pode_concluir_separacao?: boolean; pode_concluir_envio?: boolean; nf_numero?: string | null; nf_arquivo?: string | null;
   nf_anexada_por_nome?: string | null; nf_anexada_em?: string | null; separado_por_nome?: string | null; separado_em?: string | null;
-  sla_cumprido?: boolean | null; pode_editar_envio?: boolean; itens_separados?: number; itens_total?: number };
+  sla_cumprido?: boolean | null; pode_editar_envio?: boolean; itens_separados?: number; itens_total?: number; pode_confirmar_retirada?: boolean; pode_voltar?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
 export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 

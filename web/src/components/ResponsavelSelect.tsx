@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
+import { avisarEAtualizar } from "@/lib/etapa";
 
 // Nome do responsável clicável (admin e operador): abre um menu com "Assumir (eu)" e os admins/operadores ativos.
 // Escolher salva na hora (definir_responsavel). Os cliques não abrem o modal do card (stopPropagation).
@@ -71,7 +72,7 @@ export function AceitarEmCompra({ id }: { id: number }) {
     setOcupado(false);
     if (error) return setErro(error.message);
     setConfirmando(false);
-    router.refresh();
+    avisarEAtualizar(`Solicitação #${id} foi para Em produção`, () => router.refresh());
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-2">

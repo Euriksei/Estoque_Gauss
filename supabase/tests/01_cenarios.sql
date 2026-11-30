@@ -136,9 +136,16 @@ grant execute on function public.t_encerrar_envio(bigint, jsonb) to authenticate
 -- Checklist de separação: marca todos os itens (como quem chama) e registra a retirada.
 create or replace function public.t_atender_retirada(p_id bigint, p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
+-- Ajustes 9: retirada em 2 passos. Marca o checklist, conclui a separação (como quem chama) e confirma
+-- a retirada como o admin.
+declare v_quem text := current_setting('request.jwt.claim.sub', true); v_mov bigint;
 begin
   update solicitacao_item set separado = true, separado_por = auth.uid(), separado_em = now() where solicitacao_id = p_id;  -- checklist (a RPC é testada no cenário 37)
-  return atender_solicitacao(p_id, p);
+  perform concluir_separacao(p_id);
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+  v_mov := confirmar_retirada(p_id);
+  perform set_config('request.jwt.claim.sub', v_quem, true);
+  return v_mov;
 end $$;
 grant execute on function public.t_atender_retirada(bigint, jsonb) to authenticated;
 -- usuários
@@ -1408,10 +1415,10 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1'
 \echo '--- operador anexa NF no storage (deve falhar)'
 insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :n36 || '/x.pdf');
 \set ON_ERROR_STOP on
-\echo '--- responsável edita os dados de envio; líder anexa e conclui (ok)'
+\echo '--- líder (responsável desde a separação concluída, ajustes 9) edita os dados de envio, anexa e conclui (ok)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
 select atualizar_dados_envio(:n36, jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1',
   'envio_cidade','Nova Lima','envio_uf','mg','destinatario_documento','123.456.789-00'));
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
 insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :n36 || '/nf.pdf');
 select concluir_envio(:n36, '123', 'solicitacao/' || :n36 || '/nf.pdf', 'BR36') as nm36 \gset
 reset role;
@@ -1475,3 +1482,62 @@ select aceitar_solicitacao(:y37);
 select atender_solicitacao(:y37, '{}'::jsonb);
 \set ON_ERROR_STOP on
 select 'retirada com todos marcados: ' || (t_atender_retirada(:y37, '{}'::jsonb) is not null);
+
+\echo '--- 38. Ajustes 9: líder assume na etapa final, voltar etapa, aguardando retirada e confirmar retirada'
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as v38 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:v38);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :v38;
+select concluir_separacao(:v38);
+select 'envio separado: ' || situacao || ' responsável=' || responsavel_nome || ' separado por=' || separado_por_nome from solicitacao_acoes where id = :v38;
+select 'trajeto troca: ' || detalhe from operacao_linha_tempo where solicitacao_id = :v38 and evento = 'responsavel_trocado';
+\set ON_ERROR_STOP off
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
+\echo '--- operador que não é o responsável volta a etapa (deve falhar)'
+select voltar_etapa(:v38);
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select 'líder pode voltar: ' || pode_voltar from solicitacao_acoes where id = :v38;
+select voltar_etapa(:v38, 'NF errada');
+select 'voltou: ' || s.status || ' responsável=' || fn_nome_usuario(s.responsavel_id) || ' separado_em nulo=' || (s.separado_em is null)
+       || ' checklist=' || (select itens_separados || '/' || itens_total from solicitacao_acoes where id = :v38)
+  from solicitacao s where s.id = :v38;
+select 'trajeto voltou: ' || detalhe from operacao_linha_tempo where solicitacao_id = :v38 and evento = 'voltou_etapa';
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select voltar_etapa(:v38);
+select 'voltou para aberta: ' || s.status || ' responsável nulo=' || (s.responsavel_id is null) || ' aceite nulo=' || (s.aceito_em is null)
+       || ' checklist=' || (select itens_separados || '/' || itens_total from solicitacao_acoes where id = :v38)
+  from solicitacao s where s.id = :v38;
+
+\echo '--- retirada: separação concluída -> aguardando retirada -> líder confirma (técnico corrigido para Ze PJ)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as w38 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:w38);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :w38;
+select concluir_separacao(:w38);
+reset role;
+-- tabela base: a view saldo filtra pelo usuário
+select coalesce(sum(delta), 0) as ze38 from efeito_estoque where local_id = :zel23 and produto_id = :b26 \gset
+set role authenticated;
+select 'retirada separada: ' || situacao || ' responsável=' || responsavel_nome || ' pode_confirmar(Op NL)=' || pode_confirmar_retirada from solicitacao_acoes where id = :w38;
+\set ON_ERROR_STOP off
+\echo '--- operador confirma a retirada (deve falhar)'
+select confirmar_retirada(:w38);
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select confirmar_retirada(:w38, :ze23) as wm38 \gset
+reset role;
+select 'retirada confirmada: ' || s.status || ' mov=' || m.tipo || ' Ze +' || ((select coalesce(sum(delta), 0) from efeito_estoque where local_id = :zel23 and produto_id = :b26) - :ze38)
+  from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :w38;
+set role authenticated;
+select 'trajeto retirada: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :w38;
+select 'evento: ' || detalhe from operacao_linha_tempo where solicitacao_id = :w38 and evento = 'retirada_confirmada';
+\set ON_ERROR_STOP off
+\echo '--- atendida volta a etapa (deve falhar)'
+select voltar_etapa(:w38);
+\set ON_ERROR_STOP on
