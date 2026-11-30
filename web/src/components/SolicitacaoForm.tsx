@@ -1,10 +1,12 @@
 "use client";
 import { useState } from "react";
+import { useSucesso } from "@/lib/useSucesso";
+import { MsgErro } from "@/components/MsgErro";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 import { Busca } from "@/components/Busca";
 import { ItensEditor, itemVazio, itensParaRpc, kitPendente, linhasKit } from "@/components/ItensEditor";
-import { CHIPS, VINCULOS, hojeSP, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
+import { CHIPS, CLIENTE_NOVO, nomeTecnicoSemCadastro, OPCAO_CLIENTE_NOVO, TECNICO_NAO_CADASTRADO, VINCULOS, hojeSP, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
 
 const TIPOS = {
   envio_dispositivo: "Envio de dispositivo",
@@ -12,7 +14,7 @@ const TIPOS = {
 } as const;
 type Tipo = keyof typeof TIPOS;
 const FINALIDADES: Record<string, string> = { mobilizacao: "Mobilização", manutencao: "Manutenção" };
-const SEM_CADASTRO = -1;
+const SEM_CADASTRO = TECNICO_NAO_CADASTRADO;
 const dataBR = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
 
 // Nova solicitação (agendamento e administrador), sempre do estoque livre:
@@ -27,6 +29,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   const router = useRouter();
   const [tipo, setTipo] = useState<Tipo>("envio_dispositivo");
   const [unidade, setUnidade] = useState<number | "">("");
+  const [clienteAvulso, setClienteAvulso] = useState("");
   const [origem, setOrigem] = useState<number | "">(estoques.length === 1 ? estoques[0].id : "");
   const [finalidade, setFinalidade] = useState("");
   const [chamado, setChamado] = useState("");
@@ -68,10 +71,11 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   );
 
   function payload() {
-    const base = { tipo, origem_id: origem, unidade_id: unidade, finalidade, chamado_url: chamado.trim(), observacao: obs, prazo, itens: linhas() };
+    const cli = unidade === CLIENTE_NOVO ? { unidade_id: null, cliente_avulso: clienteAvulso.trim() } : { unidade_id: unidade };
+    const base = { tipo, origem_id: origem, ...cli, finalidade, chamado_url: chamado.trim(), observacao: obs, prazo, itens: linhas() };
     if (envio) return { ...base, endereco_indefinido: semEndereco, envio_remetente: end.remetente, envio_cep: end.cep, envio_rua: end.rua, envio_numero: end.numero,
       envio_complemento: end.complemento, envio_bairro: end.bairro, envio_cidade: end.cidade, envio_uf: end.uf };
-    return tecnico === SEM_CADASTRO ? { ...base, retirada_tecnico_nome: tecnicoNome.trim() } : { ...base, retirada_tecnico_id: tecnico };
+    return tecnico === SEM_CADASTRO ? { ...base, tecnico_nao_cadastrado: true, retirada_tecnico_nome: tecnicoNome.trim() || null } : { ...base, retirada_tecnico_id: tecnico };
   }
 
   // Enviar: confere e abre o resumo com o SLA calculado pelo banco.
@@ -83,6 +87,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     const faltaEnd = envio && !semEndereco && (["remetente", "cep", "rua", "numero", "cidade", "uf"] as const).filter((k) => !end[k].trim());
     if (origem === "" && erro("Escolha o estoque de onde sai.")) return;
     if (unidade === "" && erro("Escolha o cliente/unidade.")) return;
+    if (unidade === CLIENTE_NOVO && !clienteAvulso.trim() && erro("Informe o nome do cliente novo.")) return;
     if (!finalidade && erro("Escolha a finalidade.")) return;
     if (itens.filter((i) => i.produto_id !== "").length === 0 && erro("Adicione ao menos um item.")) return;
     const ruim = itens.find((i) => !itemValido(i));
@@ -93,7 +98,6 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     }
     if (faltaEnd && faltaEnd.length > 0) { setEnvioAberto(true); return void erro("Preencha os dados de envio: remetente, CEP, rua, número, cidade e UF (ou marque Endereço ainda não definido)."); }
     if (!envio && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
-    if (!envio && tecnico === SEM_CADASTRO && !tecnicoNome.trim() && erro("Informe o nome do técnico sem cadastro.")) return;
     if ((!prazo || prazo < hojeSP()) && erro("Informe o prazo (de hoje em diante).")) return;
     setOcupado(true);
     const { data, error } = await rpcSeguro("calcular_sla", { p_total: total() });
@@ -116,13 +120,13 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
   if (resumo) {
     const un = unidades.find((u) => u.id === unidade);
-    const tec = tecnico === SEM_CADASTRO ? `${tecnicoNome} (sem cadastro)` : tecnicos.find((t) => t.id === tecnico)?.nome;
+    const tec = tecnico === SEM_CADASTRO ? nomeTecnicoSemCadastro(tecnicoNome) : tecnicos.find((t) => t.id === tecnico)?.nome;
     return (
       <div className="card grid gap-4 sm:grid-cols-3">
         <div className="space-y-2 text-sm sm:col-span-2">
           <h2 className="font-medium">Resumo da solicitação</h2>
           <p><strong>{TIPOS[tipo]}</strong> · sai de {estoques.find((l) => l.id === origem)?.nome}</p>
-          <p>Cliente: <strong>{un ? nomeUnidade(un) : "-"}</strong> · finalidade: <strong>{FINALIDADES[finalidade]}</strong></p>
+          <p>Cliente: <strong>{un ? nomeUnidade(un) : unidade === CLIENTE_NOVO ? `${clienteAvulso.trim()} (não cadastrado)` : "-"}</strong> · finalidade: <strong>{FINALIDADES[finalidade]}</strong></p>
           <p>Chamado: {chamado.trim() || "-"}</p>
           <ul className="list-disc pl-5">
             {itens.filter((i) => i.produto_id !== "").map((i, k) => {
@@ -137,7 +141,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
           <p>Prazo: <strong>{dataBR(prazo)}</strong></p>
           {obs && <p className="text-slate-600">{obs}</p>}
           {vaiCompra && <p className="font-medium text-amber-700">Esta solicitação vai para o fluxo de compra: falta estoque livre de algum item.</p>}
-          {msg && <p className={`text-sm ${msg.ok ? "text-green-700" : "text-marca-700"}`}>{msg.texto}</p>}
+          {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
           <div className="flex gap-2">
             <button type="button" className="btn" disabled={ocupado} onClick={confirmar}>{ocupado ? "Salvando..." : "Confirmar"}</button>
             <button type="button" className="btn-sec" disabled={ocupado} onClick={() => setResumo(null)}>Voltar</button>
@@ -170,8 +174,13 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
           </label>
         )}
         <div className="text-sm">Cliente / unidade
-          <div className="mt-1"><Busca required value={unidade} onChange={setUnidade} placeholder="Digite para buscar o cliente"
-            opcoes={unidades.map((u) => ({ value: u.id, label: nomeUnidade(u) }))} /></div>
+          <div className="mt-1"><Busca required value={unidade} onChange={(v) => { setUnidade(v); if (v !== CLIENTE_NOVO) setClienteAvulso(""); }} placeholder="Digite para buscar o cliente"
+            opcoes={[OPCAO_CLIENTE_NOVO, ...unidades.map((u) => ({ value: u.id, label: nomeUnidade(u) }))]} /></div>
+          {unidade === CLIENTE_NOVO && (
+            <label className="mt-2 block text-sm">Nome do cliente (obrigatório; não cria cadastro)
+              <input className="campo mt-1" value={clienteAvulso} onChange={(e) => setClienteAvulso(e.target.value)} required />
+            </label>
+          )}
         </div>
         <label className="text-sm">Finalidade
           <select className="campo mt-1" value={finalidade} onChange={(e) => setFinalidade(e.target.value)} required>
@@ -213,12 +222,12 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
             <select className="campo mt-1" value={tecnico} onChange={(e) => setTecnico(e.target.value ? Number(e.target.value) : "")} required>
               <option value="">Selecione</option>
               {tecnicos.map((t) => <option key={t.id} value={t.id}>{t.nome} ({VINCULOS[t.vinculo]})</option>)}
-              <option value={SEM_CADASTRO}>Técnico sem cadastro</option>
+              <option value={SEM_CADASTRO}>Técnico não cadastrado</option>
             </select>
           </label>
           {tecnico === SEM_CADASTRO && (
-            <label className="text-sm">Nome do técnico
-              <input className="campo mt-1" value={tecnicoNome} onChange={(e) => setTecnicoNome(e.target.value)} required />
+            <label className="text-sm">Nome (opcional)
+              <input className="campo mt-1" value={tecnicoNome} onChange={(e) => setTecnicoNome(e.target.value)} />
             </label>
           )}
         </div>
@@ -230,7 +239,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
       <label className="block text-sm">Observação
         <textarea className="campo mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
       </label>
-      {msg && <p className={`text-sm ${msg.ok ? "text-green-700" : "text-marca-700"}`}>{msg.texto}</p>}
+      {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
       <button className="btn" disabled={ocupado}>Enviar</button>
     </form>
   );
@@ -239,14 +248,15 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 // Botão "Nova solicitação" + formulário; fecha sozinho depois de confirmar.
 export function NovaSolicitacao(props: Omit<Parameters<typeof SolicitacaoForm>[0], "aoConcluir">) {
   const [aberto, setAberto] = useState(false);
-  const [ok, setOk] = useState(false);
+  // O formulário só existe aberto: ao reabrir, ele vem limpo. A mensagem de sucesso some sozinha (~4 s).
+  const [ok, mostrarOk] = useSucesso();
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
-        <button type="button" className={aberto ? "btn-sec" : "btn"} onClick={() => { setAberto(!aberto); setOk(false); }}>{aberto ? "Fechar" : "Nova solicitação"}</button>
-        {ok && <span className="text-sm text-green-700">Solicitação enviada. Ela fica pendente até o estoque aceitar.</span>}
+        <button type="button" className={aberto ? "btn-sec" : "btn"} onClick={() => setAberto(!aberto)}>{aberto ? "Fechar" : "Nova solicitação"}</button>
+        {ok && <span role="status" className="text-sm text-green-700">{ok}</span>}
       </div>
-      {aberto && <SolicitacaoForm {...props} aoConcluir={() => { setAberto(false); setOk(true); }} />}
+      {aberto && <SolicitacaoForm {...props} aoConcluir={() => { setAberto(false); mostrarOk("Solicitação enviada. Ela fica pendente até o estoque aceitar."); }} />}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { useSucesso } from "@/lib/useSucesso";
+import { MsgErro } from "@/components/MsgErro";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 import { Busca } from "@/components/Busca";
@@ -43,8 +45,8 @@ export function TrocarChipForm({ locais, modulos }: { locais: Local[]; modulos: 
   const [retirado, setRetirado] = useState("estoque");
   const [obs, setObs] = useState("");
   const [msg, setMsg] = useState("");
-  const [ok, setOk] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+  const [sucesso, mostrarSucesso] = useSucesso();
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
@@ -53,9 +55,10 @@ export function TrocarChipForm({ locais, modulos }: { locais: Local[]; modulos: 
       p: { local_id: local, produto_id: produto, quantidade: qtd, de, para, chip_retirado: mesmo ? "descartar" : retirado, observacao: obs },
     });
     setOcupado(false);
-    setOk(!error);
     if (error) return setMsg(error.message);
-    setMsg("Chip registrado."); setObs(""); setQtd(1);
+    // Volta ao estado inicial depois de gravar.
+    setProduto(""); setQtd(1); setDe("novo"); setPara("claro"); setRetirado("estoque"); setObs("");
+    mostrarSucesso("Troca de chip gravada.");
     router.refresh();
   }
 
@@ -107,7 +110,7 @@ export function TrocarChipForm({ locais, modulos }: { locais: Local[]; modulos: 
       </p>
       <div className="flex items-center gap-3 sm:col-span-2">
         <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Registrar troca de chip"}</button>
-        {msg && <p className={`text-sm ${ok ? "text-green-700" : "text-marca-700"}`}>{msg}</p>}
+        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
       </div>
     </form>
   );
@@ -125,8 +128,8 @@ export function TrocarChipsEntreForm({ locais, equipamentos }: { locais: Local[]
   const [qtd, setQtd] = useState(1);
   const [obs, setObs] = useState("");
   const [msg, setMsg] = useState("");
-  const [ok, setOk] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+  const [sucesso, mostrarSucesso] = useSucesso();
   const redeA = equipamentos.find((m) => m.id === a)?.chip_rede;
   const nomeA = equipamentos.find((m) => m.id === a)?.nome ?? "A";
   const nomeB = equipamentos.find((m) => m.id === b)?.nome ?? "B";
@@ -138,9 +141,9 @@ export function TrocarChipsEntreForm({ locais, equipamentos }: { locais: Local[]
       p: { local_id: local, produto_a_id: a, chip_a: chipA, produto_b_id: b, chip_b: chipB, quantidade: qtd, data: hojeSP(), observacao: obs },
     });
     setOcupado(false);
-    setOk(!error);
     if (error) return setMsg(error.message);
-    setMsg("Chips trocados."); setObs(""); setQtd(1);
+    setA(""); setChipA("vivo"); setB(""); setChipB("claro"); setQtd(1); setObs("");
+    mostrarSucesso("Troca entre equipamentos gravada.");
     router.refresh();
   }
 
@@ -194,7 +197,7 @@ export function TrocarChipsEntreForm({ locais, equipamentos }: { locais: Local[]
       </label>
       <div className="flex items-center gap-3 sm:col-span-2">
         <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Trocar chips"}</button>
-        {msg && <p className={`text-sm ${ok ? "text-green-700" : "text-marca-700"}`}>{msg}</p>}
+        {msg && <MsgErro texto={msg} fechar={() => setMsg("")} />}{sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
       </div>
     </form>
   );

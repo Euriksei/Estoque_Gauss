@@ -1,5 +1,6 @@
 import { ChamadoPilula } from "@/components/ChamadoPilula";
-import { CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
+import { ClienteAvulso } from "@/components/SeloNaoCadastrado";
+import { nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
 const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
@@ -90,7 +91,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             <BadgeSentido tipo={s.tipo} />
             <ChamadoPilula url={s.chamado_url} />
             <div>
-              <strong className="text-base">{para}</strong>
+              <strong className="text-base">{para}</strong>{!s.unidade_id && s.cliente_avulso && <span className="ml-1.5 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">não cadastrado</span>}
               <p className="text-xs text-slate-500">{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · pedido por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</p>
             </div>
           </div>
@@ -117,14 +118,14 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {s.finalidade && <Info rotulo="Finalidade">{s.finalidade === "mobilizacao" ? "Mobilização" : s.finalidade === "manutencao" ? "Manutenção" : s.finalidade}</Info>}
-        {s.unidade_id && <Info rotulo="Cliente">{nomeUn.get(s.unidade_id)}</Info>}
+        {s.unidade_id ? <Info rotulo="Cliente">{nomeUn.get(s.unidade_id)}</Info> : s.cliente_avulso && <Info rotulo="Cliente"><ClienteAvulso nome={s.cliente_avulso} /></Info>}
         {s.prazo && <Info rotulo="Prazo">{dataBR(s.prazo)}</Info>}
         {s.sla_dias != null && <Info rotulo="SLA">{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}{s.sla_data && ` · até ${dataBR(s.sla_data).slice(0, 5)}`}</Info>}
         {situacao === "em_producao" && s.prazo_producao && (
           <Info rotulo="Prazo de produção"><span className={atrasada ? "text-marca-700" : ""}>{dataBR(new Date(s.prazo_producao).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }))}{atrasada && " (atrasado)"}</span></Info>
         )}
         {s.tipo === "separacao_retirada" && (
-          <Info rotulo="Retira">{s.retirada_tecnico_id ? nomeTecnico?.get(s.retirada_tecnico_id) ?? "técnico" : `${s.retirada_tecnico_nome ?? "-"} (sem cadastro)`}</Info>
+          <Info rotulo="Retira">{s.retirada_tecnico_id ? nomeTecnico?.get(s.retirada_tecnico_id) ?? "técnico" : nomeTecnicoSemCadastro(s.retirada_tecnico_nome)}</Info>
         )}
         {temEndereco && <Info rotulo="Envio">{endereco}</Info>}
         {s.chamado_url && <Info rotulo="Chamado"><a className="text-marinho-700 underline" href={s.chamado_url} target="_blank" rel="noreferrer">{numeroChamado(s.chamado_url)}</a></Info>}

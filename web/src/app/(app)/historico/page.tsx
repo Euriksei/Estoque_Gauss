@@ -5,7 +5,7 @@ import { getLocais, getUsuario } from "@/lib/dados";
 import { Acao } from "@/components/Acao";
 import { FiltrosHistorico } from "@/components/FiltrosHistorico";
 import { TrajetoBotao } from "@/components/Trajeto";
-import { nomeModo, STATUS, TIPOS, VINCULOS, nomeItem, nomeUnidade, type Vinculo } from "@/lib/types";
+import { nomeTecnicoSemCadastro, nomeModo, STATUS, TIPOS, VINCULOS, nomeItem, nomeUnidade, type Vinculo } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +13,7 @@ type Mov = {
   id: number; tipo: string; status: string; data: string; chamado_url: string | null; observacao: string | null; numero_nf: string | null;
   modo_envio: string | null; codigo_rastreio: string | null; tecnico: { nome: string; vinculo: Vinculo } | null;
   local_origem_id: number | null; local_destino_id: number | null; criado_em: string;
+  cliente_avulso: string | null; tecnico_nao_cadastrado: boolean | null; tecnico_nome: string | null;
   unidade: { nome: string; cliente: { nome: string } | null } | null; criador: { nome: string } | null;
   movimentacao_item: { quantidade: number; condicao: string; produto: { nome: string; usa_chip: boolean } | null }[];
 };
@@ -81,14 +82,14 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
     const unIds = [...new Set([...(unids.data ?? []), ...(unCli ?? [])].map((x) => x.id))];
     const { data: movItens } = prodIds.length ? await sb.from("movimentacao_item").select("movimentacao_id").in("produto_id", prodIds).limit(1000) : { data: [] };
     const movIds = [...new Set([...(movItens ?? []).map((x) => x.movimentacao_id), ...((sols.data ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id).filter((x): x is number => x != null)])];
-    filtros.push(`chamado_url.ilike.${like}`);
+    filtros.push(`chamado_url.ilike.${like}`, `cliente_avulso.ilike.${like}`);
     if (unIds.length) filtros.push(`unidade_id.in.(${unIds.join(",")})`);
     if (movIds.length) filtros.push(`id.in.(${movIds.join(",")})`);
     if (num != null) filtros.push(`id.eq.${num}`);
   }
 
   let consulta = sb.from("movimentacao")
-    .select("id,tipo,status,data,criado_em,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))", { count: "exact" })
+    .select("id,tipo,status,data,criado_em,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,cliente_avulso,tecnico_nao_cadastrado,tecnico_nome,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))", { count: "exact" })
     .gte("criado_em", inicioSP(de)).lt("criado_em", inicioSP(somaDias(ate, 1)));
   if (searchParams.tipo) consulta = consulta.eq("tipo", searchParams.tipo);
   if (searchParams.usuario) consulta = consulta.eq("criado_por", searchParams.usuario);
@@ -109,7 +110,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
   const daMov = new Map(((sols ?? []) as Sol[]).map((s) => [s.movimentacao_id, s]));
   const nome = new Map(todos.map((l) => [l.id, l.nome]));
   const tecnicoLocal = new Set(todos.filter((l) => l.tipo === "tecnico").map((l) => l.id)); // envio para o carro do técnico
-  const nomeUn = (m: Mov) => m.unidade ? nomeUnidade({ id: 0, cliente_id: 0, nome: m.unidade.nome, cliente: m.unidade.cliente }) : null;
+  const nomeUn = (m: Mov) => m.unidade ? nomeUnidade({ id: 0, cliente_id: 0, nome: m.unidade.nome, cliente: m.unidade.cliente }) : m.cliente_avulso ? `${m.cliente_avulso} (não cadastrado)` : null;
   const rota = (m: Mov) => {
     const de = m.local_origem_id ? nome.get(m.local_origem_id) : m.tipo === "DEVOLUCAO_CLIENTE" ? nomeUn(m) : null;
     const para = m.local_destino_id ? nome.get(m.local_destino_id) : m.tipo === "SAIDA_CLIENTE" ? nomeUn(m) : null;
@@ -171,7 +172,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                     {s?.cancelado_por_nome && <span>Cancelado por <strong>{s.cancelado_por_nome}</strong></span>}
                     {m.data !== diaSP(new Date(m.criado_em)) && <span>data do movimento {m.data.split("-").reverse().join("/")}</span>}
                     {m.numero_nf && <span>NF {m.numero_nf}</span>}
-                    {m.modo_envio && <span>Envio: {nomeModo(m.modo_envio)}{m.tecnico && ` · ${m.tecnico.nome} (${VINCULOS[m.tecnico.vinculo]})`}{m.codigo_rastreio && ` · rastreio ${m.codigo_rastreio}`}</span>}
+                    {m.modo_envio && <span>Envio: {nomeModo(m.modo_envio)}{m.tecnico ? ` · ${m.tecnico.nome} (${VINCULOS[m.tecnico.vinculo]})` : m.tecnico_nao_cadastrado ? ` · ${nomeTecnicoSemCadastro(m.tecnico_nome)}` : ""}{m.codigo_rastreio && ` · rastreio ${m.codigo_rastreio}`}</span>}
                   </div>
                   <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
                     <details>

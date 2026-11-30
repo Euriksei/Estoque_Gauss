@@ -1,10 +1,12 @@
 "use client";
 import { useState } from "react";
+import { useSucesso } from "@/lib/useSucesso";
+import { MsgErro } from "@/components/MsgErro";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 import { Busca } from "@/components/Busca";
 import { ItensEditor, itemVazio, itensParaRpc, kitPendente } from "@/components/ItensEditor";
-import { MODOS, MODOS_COM_RASTREIO, TIPOS, VINCULOS, hojeSP, nomeItem, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
+import { CLIENTE_NOVO, OPCAO_CLIENTE_NOVO, TECNICO_NAO_CADASTRADO, MODOS, MODOS_COM_RASTREIO, TIPOS, VINCULOS, hojeSP, nomeItem, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
 
 export type Saldo = { local_id: number; produto_id: number; condicao: string; reservado_unidade_id: number | null; quantidade: number };
 // Tipos que tiram do estoque do local escolhido (no ajuste, só as linhas "Reduzir").
@@ -19,6 +21,8 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
   const [localId, setLocalId] = useState<number | "">(localInicial);
   const [data, setData] = useState(hojeSP);
   const [unidadeId, setUnidadeId] = useState<number | "">("");
+  const [clienteAvulso, setClienteAvulso] = useState("");
+  const [tecnicoNome, setTecnicoNome] = useState("");
   const [nf, setNf] = useState("");
   const [finalidade, setFinalidade] = useState("");
   const [chamado, setChamado] = useState("");
@@ -27,7 +31,8 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
   const [tecnicoId, setTecnicoId] = useState<number | "">("");
   const [obs, setObs] = useState("");
   const [itens, setItens] = useState<ItemForm[]>([itemVazio()]);
-  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null); // só erros (ok: false)
+  const [sucesso, mostrarSucesso] = useSucesso();
   const [enviando, setEnviando] = useState(false);
 
   const cliente = tipo === "SAIDA_CLIENTE" || tipo === "DEVOLUCAO_CLIENTE";
@@ -76,11 +81,16 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
   const itemValido = (it: ItemForm) => it.produto_id !== "" && it.quantidade > 0 && (!usaChip(it.produto_id) || !!it.chip) && !kitPendente([it], associados);
   const semSaldo = (it: ItemForm) => (dispLinha(it)?.passou ? "Sem saldo suficiente neste estoque" : null);
 
+  // Volta o formulário ao estado inicial (tipo padrão, hoje, sem itens, campos limpos).
+  function limpar() {
+    setTipo(tipos[0]); setLocalId(localInicial); setData(hojeSP()); setUnidadeId(""); setClienteAvulso(""); setTecnicoNome(""); setNf("");
+    setFinalidade(""); setChamado(""); setModo(""); setRastreio(""); setTecnicoId(""); setObs(""); setItens([itemVazio()]); setMsg(null);
+  }
+
   // Cancelar: volta tudo ao estado inicial, sem gravar.
   function cancelar() {
     if (itens.some((it) => it.produto_id !== "") && !confirm("Descartar os itens preenchidos?")) return;
-    setTipo(tipos[0]); setLocalId(localInicial); setData(hojeSP()); setUnidadeId(""); setNf("");
-    setFinalidade(""); setChamado(""); setModo(""); setRastreio(""); setTecnicoId(""); setObs(""); setItens([itemVazio()]); setMsg(null);
+    limpar();
   }
 
   async function enviar(e: React.FormEvent) {
@@ -89,21 +99,21 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
     if (faltas.length > 0) return setMsg({ ok: false, texto: faltas.join(" ") });
     setEnviando(true);
     setMsg(null);
-    const { error } = await rpcSeguro("registrar_movimentacao", {
+    const { data: novoId, error } = await rpcSeguro<number>("registrar_movimentacao", {
       p: {
-        tipo, data, local_id: localId, unidade_id: unidadeId || null,
+        tipo, data, local_id: localId,
+        ...(unidadeId === CLIENTE_NOVO ? { unidade_id: null, cliente_avulso: clienteAvulso.trim() } : { unidade_id: unidadeId || null }),
         numero_nf: nf, finalidade, chamado_url: chamado, observacao: obs, itens: linhasRpc(),
-        modo_envio: modo, codigo_rastreio: rastreio, tecnico_id: tecnicoId || null,
+        modo_envio: modo, codigo_rastreio: rastreio,
+        ...(tecnicoId === TECNICO_NAO_CADASTRADO && tipo !== "ENVIO_TECNICO"
+          ? { tecnico_id: null, tecnico_nao_cadastrado: true, tecnico_nome: tecnicoNome.trim() || null }
+          : { tecnico_id: tecnicoId || null }),
       },
     });
     setEnviando(false);
     if (error) return setMsg({ ok: false, texto: error.message });
-    setMsg({ ok: true, texto: "Movimentação registrada." });
-    setItens([itemVazio()]);
-    setObs("");
-    setChamado("");
-    setRastreio("");
-    setNf("");
+    limpar();
+    mostrarSucesso(novoId ? `Movimentação registrada (#${novoId})` : "Movimentação registrada");
     router.refresh();
   }
 
@@ -116,6 +126,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
             setTipo(t);
             // "Dedicado para" só existe no ajuste: não leva a escolha para outro tipo.
             if (t !== "AJUSTE") setItens(itens.map((it) => ({ ...it, reservar_para_unidade_id: undefined })));
+            if (tecnicoId === TECNICO_NAO_CADASTRADO) { setTecnicoId(""); setTecnicoNome(""); }
           }}>
             {tipos.map((t) => <option key={t} value={t}>{TIPOS[t]}</option>)}
           </select>
@@ -137,8 +148,13 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
       {cliente && (
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="text-sm sm:col-span-2">Cliente / unidade
-            <div className="mt-1"><Busca required value={unidadeId} onChange={setUnidadeId} placeholder="Digite para buscar o cliente"
-              opcoes={unidades.map((u) => ({ value: u.id, label: nomeUnidade(u) }))} /></div>
+            <div className="mt-1"><Busca required value={unidadeId} onChange={(v) => { setUnidadeId(v); if (v !== CLIENTE_NOVO) setClienteAvulso(""); }} placeholder="Digite para buscar o cliente"
+              opcoes={[OPCAO_CLIENTE_NOVO, ...unidades.map((u) => ({ value: u.id, label: nomeUnidade(u) }))]} /></div>
+            {unidadeId === CLIENTE_NOVO && (
+              <label className="mt-2 block text-sm">Nome do cliente (obrigatório; não cria cadastro)
+                <input className="campo mt-1" value={clienteAvulso} onChange={(e) => setClienteAvulso(e.target.value)} required />
+              </label>
+            )}
           </div>
           {tipo === "SAIDA_CLIENTE" && (
             <label className="text-sm">Finalidade
@@ -159,10 +175,16 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
               </label>
               {modo === "tecnico" && (
                 <label className="text-sm sm:col-span-2">{devolucao ? "Técnico que entregou" : "Técnico que leva o material"}
-                  <select className="campo mt-1" value={tecnicoId} onChange={(e) => setTecnicoId(Number(e.target.value))} required>
+                  <select className="campo mt-1" value={tecnicoId} onChange={(e) => { setTecnicoId(e.target.value ? Number(e.target.value) : ""); setTecnicoNome(""); }} required>
                     <option value="">Selecione</option>
                     {tecnicos.map((t) => <option key={t.id} value={t.id}>{t.nome} ({VINCULOS[t.vinculo]})</option>)}
+                    <option value={TECNICO_NAO_CADASTRADO}>Técnico não cadastrado</option>
                   </select>
+                </label>
+              )}
+              {modo === "tecnico" && tecnicoId === TECNICO_NAO_CADASTRADO && (
+                <label className="text-sm">Nome (opcional)
+                  <input className="campo mt-1" value={tecnicoNome} onChange={(e) => setTecnicoNome(e.target.value)} />
                 </label>
               )}
               {MODOS_COM_RASTREIO.includes(modo) && (
@@ -216,7 +238,8 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
         <textarea className="campo mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} required={tipo === "AJUSTE" || tipo === "DESCARTE"} />
       </label>
 
-      {msg && <p className={`text-sm ${msg.ok ? "text-green-700" : "text-marca-700"}`}>{msg.texto}</p>}
+      {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
+      {sucesso && <p role="status" className="text-sm text-green-700">{sucesso}</p>}
       <div className="flex gap-2">
         <button className="btn" disabled={enviando}>{enviando ? "Salvando..." : "Registrar"}</button>
         <button type="button" className="btn-sec" onClick={cancelar} disabled={enviando}>Cancelar</button>

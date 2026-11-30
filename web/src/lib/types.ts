@@ -81,6 +81,7 @@ export type Pedido = {
   prazo?: string | null; sla_dias?: number | null; sla_data?: string | null; endereco_indefinido?: boolean | null;
   envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
   envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
+  cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null;
   solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; produto: { nome: string; usa_chip: boolean } | null }[];
   solicitacao_dedicado: { unidade_id: number }[];
 };
@@ -89,7 +90,7 @@ export type ItemFaltando = { produto_id: number; nome: string; condicao: string 
 export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean; pode_atender: boolean; pode_cancelar: boolean; em_compra?: boolean; itens_faltando?: ItemFaltando[]; responsavel_id?: string | null; responsavel_nome?: string | null;
   finalizado_por_nome?: string | null; finalizado_em?: string | null; cancelado_por_nome?: string | null; cancelado_em?: string | null; movimentacao_id?: number | null; chamado_url?: string | null; codigo_rastreio?: string | null };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",
@@ -117,3 +118,10 @@ export const hojeSP = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Americ
 // Usuários: estoque do usuário (estoques do operador, estoque do agendamento, carro do técnico) escondido por enquanto.
 // Para voltar a mostrar a coluna e a edição, troque para true.
 export const MOSTRAR_ESTOQUE_USUARIO = false;
+
+// Opções especiais dos seletores (não são ids do banco).
+export const CLIENTE_NOVO = -2; // cliente novo, avulso: só o nome fica gravado no registro (cliente_avulso)
+export const TECNICO_NAO_CADASTRADO = -1; // técnico sem cadastro: o nome é opcional
+export const OPCAO_CLIENTE_NOVO = { value: CLIENTE_NOVO, label: "+ Cliente novo (não cadastrado)" };
+// Rótulo do técnico sem cadastro (histórico, card, trajeto).
+export const nomeTecnicoSemCadastro = (nome?: string | null) => (nome?.trim() ? `${nome.trim()} (sem cadastro)` : "Técnico não cadastrado");

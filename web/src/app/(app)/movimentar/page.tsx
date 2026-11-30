@@ -15,7 +15,9 @@ export default async function Movimentar() {
   const sb = supabaseServer();
   const [{ operaveis }, cat, tecnicos, { data: saldoBruto }] = await Promise.all([getLocais(usuario), getCatalogo(), getTecnicos(), sb.from("saldo").select("*")]);
   // Saldo dos locais que o usuário movimenta: a tela mostra o disponível nas saídas (o banco continua barrando o que faltar).
-  const ids = new Set(operaveis.map((l) => l.id));
+  // Local de origem/destino: só estoques fixos ativos (os carros dos técnicos não aparecem; o envio técnico escolhe o técnico).
+  const estoques = operaveis.filter((l) => l.tipo === "estoque");
+  const ids = new Set(estoques.map((l) => l.id));
   const saldo = ((saldoBruto ?? []) as Saldo[]).filter((s) => ids.has(s.local_id) && s.quantidade !== 0);
   // O técnico só dá baixa de saída para cliente, no próprio estoque/carro.
   const tipos = usuario.perfil === "tecnico"
@@ -24,9 +26,9 @@ export default async function Movimentar() {
   return (
     <div className="space-y-3">
       <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">{usuario.perfil === "tecnico" ? "Dar baixa no cliente" : "Registrar entrada ou saída"} <Ajuda titulo="Registrar">{AJUDA.registrar}</Ajuda></h1>
-      {operaveis.length === 0
+      {estoques.length === 0
         ? <p className="text-sm">Você ainda não tem um estoque liberado. Fale com um administrador.</p>
-        : <MovimentarForm tipos={tipos} locais={operaveis} produtos={cat.produtos} unidades={cat.unidades} associados={cat.associados} saldo={saldo}
+        : <MovimentarForm tipos={tipos} locais={estoques} produtos={cat.produtos} unidades={cat.unidades} associados={cat.associados} saldo={saldo}
             tecnicos={tecnicos.filter((t) => t.ativo)} ehTecnico={usuario.perfil === "tecnico"} />}
     </div>
   );

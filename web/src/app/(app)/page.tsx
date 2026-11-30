@@ -22,6 +22,7 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
   ]);
   const saldo = ((data ?? []) as Linha[]).filter((l) => l.quantidade !== 0);
   const visiveis = todos.filter((l) => saldo.some((s) => s.local_id === l.id));
+  const estoquesFixos = todos.filter((l) => l.tipo === "estoque");
   const filtroLocal = searchParams.local ? Number(searchParams.local) : null;
   const q = (searchParams.q ?? "").toLowerCase();
   const filtroCat = searchParams.categoria ? Number(searchParams.categoria) : null;
@@ -88,10 +89,11 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
       )}
 
       <form className="flex flex-wrap gap-2">
-        {visiveis.length > 1 && (
+        {/* Filtro de local: só estoques fixos ativos (sem carros de técnico); com 1 só, fica escondido. */}
+        {estoquesFixos.length > 1 && (
           <select name="local" defaultValue={searchParams.local ?? ""} className="campo w-auto">
             <option value="">Todos os locais</option>
-            {visiveis.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
+            {estoquesFixos.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
           </select>
         )}
         {visiveis.length > 1 && (

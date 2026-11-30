@@ -15,6 +15,7 @@ export default async function Chips() {
   if (usuario.perfil !== "admin" && usuario.perfil !== "operador") redirect("/");
   const sb = supabaseServer();
   const [{ operaveis, todos }, cat, { data }] = await Promise.all([getLocais(usuario), getCatalogo(), sb.from("saldo").select("*")]);
+  const estoques = operaveis.filter((l) => l.tipo === "estoque"); // só estoques fixos ativos, sem carros de técnico
   const saldo = ((data ?? []) as Linha[]).filter((s) => s.quantidade !== 0 && s.reservado_unidade_id === null);
   const modulos = cat.produtos.filter((p) => p.usa_chip);
   const chipsAvulsos = cat.produtos.filter((p) => p.chip_tipo);
@@ -30,10 +31,10 @@ export default async function Chips() {
       </p>
       <div className="grid gap-3 lg:grid-cols-2">
         <BlocoRecolhido icone="⟳" titulo="Trocar chip" frase="Instalar, trocar ou retirar o chip de um equipamento.">
-          <TrocarChipForm locais={operaveis} modulos={modulos} />
+          <TrocarChipForm locais={estoques} modulos={modulos} />
         </BlocoRecolhido>
         <BlocoRecolhido icone="⇄" titulo="Trocar chips entre equipamentos" frase="O equipamento A fica com o chip do B, e o B com o do A.">
-          <TrocarChipsEntreForm locais={operaveis} equipamentos={modulos} />
+          <TrocarChipsEntreForm locais={estoques} equipamentos={modulos} />
         </BlocoRecolhido>
       </div>
       {locaisComChip.map((lid) => (

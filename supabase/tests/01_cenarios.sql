@@ -1172,3 +1172,46 @@ select 'envio encerrado: ' || s.status || ' endereço gravado=' || (not s.endere
        || ' trajeto=' || (select codigo_rastreio from operacao_linha_tempo where movimentacao_id = :am31)
   from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :a31;
 select 'SBC ativo: ' || ativo from local where nome like 'São%';
+
+\echo '--- 32. Ajustes 6: técnico não cadastrado e cliente avulso'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- saída retirada pelo técnico sem técnico e sem a flag (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','tecnico','local_id',:n23,'unidade_id',:uk,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- saída sem cliente e sem cliente avulso (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','correios','local_id',:n23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- envio para estoque técnico com técnico não cadastrado (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','ENVIO_TECNICO','modo_envio','tecnico','tecnico_nao_cadastrado',true,'local_id',:n23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- separação sem técnico e sem a flag (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- solicitação sem cliente e sem avulso (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- devolução "Dedicado para" de cliente avulso (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','correios','cliente_avulso','Fulano Ltda','local_id',:n23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1,'reservar_para_unidade_id',:uk))));
+\echo '--- saída de item dedicado para cliente avulso (deve falhar)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','correios','cliente_avulso','Fulano Ltda','local_id',:n23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1,'reservado_unidade_id',:uk))));
+\set ON_ERROR_STOP on
+\echo '--- saída e devolução retirada pelo técnico não cadastrado, sem nome (ok)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','tecnico','tecnico_nao_cadastrado',true,'local_id',:n23,'unidade_id',:uk,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as s32 \gset
+select registrar_movimentacao(jsonb_build_object('tipo','DEVOLUCAO_CLIENTE','modo_envio','tecnico','tecnico_nao_cadastrado',true,'tecnico_nome','Zé de Fora','local_id',:n23,'unidade_id',:uk,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as d32 \gset
+select 'técnico não cadastrado: ' || string_agg(modo_envio || '/' || tecnico_nao_cadastrado || '/' || coalesce(tecnico_nome, 'sem nome') || '/' || coalesce(tecnico_id::text, 'sem id'), ' | ' order by id)
+  from movimentacao where id in (:s32, :d32);
+\echo '--- saída para cliente avulso (ok)'
+select registrar_movimentacao(jsonb_build_object('tipo','SAIDA_CLIENTE','modo_envio','correios','cliente_avulso','Fulano Ltda','local_id',:n23,'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as av32 \gset
+select 'saída avulso: unidade=' || coalesce(unidade_id::text, 'nula') || ' cliente=' || cliente_avulso || ' trajeto=' || (select destino_nome from operacao_linha_tempo where movimentacao_id = :av32)
+  from movimentacao where id = :av32;
+\echo '--- separação para cliente avulso e técnico não cadastrado sem nome: criar, aceitar e encerrar'
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'cliente_avulso','Beltrano SA','origem_id',:n23,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as r32 \gset
+select aceitar_solicitacao(:r32);
+select atender_solicitacao(:r32, '{}'::jsonb) as rm32 \gset
+select 'separação avulso: ' || s.status || ' view=' || (select cliente_avulso || '/' || tecnico_nao_cadastrado from solicitacao_acoes where id = :r32)
+       || ' mov=' || m.modo_envio || '/' || m.tecnico_nao_cadastrado || '/' || m.cliente_avulso || ' obs=' || split_part(m.observacao, E'\n', 1)
+  from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :r32;
+\echo '--- envio de dispositivo para cliente avulso: criar, aceitar e encerrar'
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'cliente_avulso','Ciclano ME','origem_id',:n23,'finalidade','mobilizacao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as e32 \gset
+select aceitar_solicitacao(:e32);
+select atender_solicitacao(:e32, jsonb_build_object('codigo_rastreio','BR32','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+select 'envio avulso: ' || s.status || ' mov cliente=' || m.cliente_avulso || ' rastreio=' || m.codigo_rastreio
+  from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :e32;

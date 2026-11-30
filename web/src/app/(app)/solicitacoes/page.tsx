@@ -70,7 +70,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const situacao = (s: Pedido) => acao.get(s.id)?.situacao ?? s.status;
   const junto = (origem: number | null) => (u: number) => dedicados.filter((d) => d.local_id === origem && d.unidade_id === u && d.quantidade > 0)
     .map((d) => `${d.quantidade}× ${nomeItem(prod.get(d.produto_id)?.nome, prod.get(d.produto_id)?.usa_chip, d.condicao)}`);
-  const clienteDe = (s: Pedido) => (s.unidade_id ? nomeUn.get(s.unidade_id) ?? "" : "");
+  const clienteDe = (s: Pedido) => (s.unidade_id ? nomeUn.get(s.unidade_id) ?? "" : s.cliente_avulso ?? "");
   const achados = q ? pedidos.filter((s) => casa(q, s, clienteDe(s))) : pedidos;
   const grupos = [
     { titulo: "Pendentes", sit: ["aberta", "em_compra"] },
@@ -107,7 +107,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               const a = acao.get(s.id);
               const sit = situacao(s);
               const retirar = s.tipo === "retirar_dedicado";
-              const cliente = s.unidade_id ? nomeUn.get(s.unidade_id) ?? "cliente" : "cliente";
+              const cliente = s.unidade_id ? nomeUn.get(s.unidade_id) ?? "cliente" : s.cliente_avulso ?? "cliente";
               const modulos = s.solicitacao_item.filter((i) => i.produto?.usa_chip && !i.condicao).map((i) => ({ id: i.id, nome: i.produto?.nome ?? "" }));
               return (
                 <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
