@@ -131,7 +131,8 @@ update usuario set ativo=true, perfil='operador' where email in ('nl@x','sbc@x')
 update usuario set ativo=true, perfil='tecnico' where email='tec@x';
 update usuario set ativo=true where email='cons@x';
 update usuario set ativo=true, perfil='agendamento' where email='ag@x';
-insert into usuario_local select u.id, l.id from usuario u, local l where (u.email='nl@x' and l.nome='Nova Lima') or (u.email='sbc@x' and l.nome like 'São%');
+insert into usuario_local select u.id, l.id from usuario u, local l where (u.email='nl@x' and l.nome='Nova Lima') or (u.email='sbc@x' and l.nome like 'São%') on conflict do nothing;
+delete from usuario_local where usuario_id in (select id from usuario where email in ('sbc@x','ag@x')) and local_id = (select id from local where nome='Nova Lima');  -- desfaz o estoque automático (cenários antigos)
 insert into tecnico (nome,vinculo,usuario_id) select 'Tec CLT','clt',id from usuario where email='tec@x';
 insert into tecnico (nome,vinculo) values ('Ze PJ','pj');
 insert into local (nome,tipo,tecnico_id,base_id) select 'Carro Tec','tecnico',t.id,(select id from local where nome='Nova Lima') from tecnico t where t.nome='Tec CLT';
@@ -1215,3 +1216,16 @@ select aceitar_solicitacao(:e32);
 select atender_solicitacao(:e32, jsonb_build_object('codigo_rastreio','BR32','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
 select 'envio avulso: ' || s.status || ' mov cliente=' || m.cliente_avulso || ' rastreio=' || m.codigo_rastreio
   from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :e32;
+
+\echo '--- 33. Estoque automático do usuário (1 estoque ativo = recebe; 2+ = não recebe)'
+reset role;
+update local set ativo = (nome = 'Nova Lima') where tipo = 'estoque';
+insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f1','novo1@x','{"nome":"Op Novo 1"}');
+update usuario set ativo=true, perfil='operador' where email='novo1@x';
+select 'operador novo com 1 estoque: ' || coalesce((select string_agg(l.nome, ',') from usuario_local ul join local l on l.id = ul.local_id
+  where ul.usuario_id = '00000000-0000-0000-0000-0000000000f1'), 'nenhum');
+update local set ativo = true where nome like 'São%';
+insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f2','novo2@x','{"nome":"Op Novo 2"}');
+update usuario set ativo=true, perfil='operador' where email='novo2@x';
+select 'operador novo com 2 estoques: ' || coalesce((select string_agg(l.nome, ',') from usuario_local ul join local l on l.id = ul.local_id
+  where ul.usuario_id = '00000000-0000-0000-0000-0000000000f2'), 'nenhum');
