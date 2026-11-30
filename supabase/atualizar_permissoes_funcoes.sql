@@ -36,7 +36,8 @@ declare
     'public.fn_trocas_responsavel(bigint)', 'public.fn_rotulo_tipo_solicitacao(text)', 'public.fn_rotulo_movimento(text,boolean)',
     'public.definir_senha_temporaria(uuid,text)', 'public.senha_trocada()',
     'public.fn_perfil_efetivo()', 'public.fn_pode_editar_envio(public.solicitacao)', 'public.concluir_separacao(bigint)',
-    'public.concluir_envio(bigint,text,text,text,jsonb)', 'public.atualizar_dados_envio(bigint,jsonb)'];
+    'public.concluir_envio(bigint,text,text,text,jsonb)', 'public.atualizar_dados_envio(bigint,jsonb)',
+    'public.marcar_item_separado(bigint,boolean)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

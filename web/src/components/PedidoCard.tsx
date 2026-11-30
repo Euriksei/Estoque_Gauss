@@ -1,5 +1,6 @@
 import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
+import { ChecklistItens } from "@/components/ChecklistItens";
 import { hojeSP, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
@@ -38,7 +39,7 @@ function BadgeSentido({ tipo }: { tipo: string }) {
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -54,6 +55,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   nf?: React.ReactNode; // NF anexada (número e link para abrir)
   separadoPor?: string | null; // quem concluiu a separação (envio)
   separadoEm?: string | null;
+  checklist?: { podeMarcar: boolean }; // em produção: checklist de separação (marcar só o responsável/admin)
   acaoCard?: React.ReactNode; // atalho no card recolhido (ex.: ícone da declaração de conteúdo)
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
@@ -108,7 +110,13 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             <p className="text-xs text-slate-500">{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · pedido por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</p>
           </div>
         </div>
-        <span className="flex items-center gap-2">{acaoCard}{seloSituacao}</span>
+        <span className="flex items-center gap-2">
+          {situacao === "em_producao" && s.solicitacao_item.length > 0 && (() => {
+            const feitos = s.solicitacao_item.filter((i) => i.separado).length;
+            const tot = s.solicitacao_item.length;
+            return <span title="Itens separados" className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${feitos === tot ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{feitos}/{tot}</span>;
+          })()}
+          {acaoCard}{seloSituacao}</span>
       </div>
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
         {s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
@@ -150,19 +158,13 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           <span className="text-sm text-slate-600">{totalTxt}</span>
         </div>
         {faltas.length > 0 && <p className="mb-1 text-xs font-medium text-yellow-800">Aguardando compra de {faltas.length} {faltas.length === 1 ? "item" : "itens"}</p>}
-        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-          {linhas.map(({ i, nivel }) => {
+        <ChecklistItens podeMarcar={!!checklist?.podeMarcar} mostrarProgresso={!!checklist}
+          linhas={linhas.map(({ i, nivel }) => {
             const f = faltaDe(i);
-            return (
-              <li key={i.id} className={`flex items-center gap-3 px-3 py-2 ${nivel ? "pl-10" : ""}`}>
-                <span className={`min-w-12 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${nivel ? "bg-slate-50 text-slate-600" : "bg-slate-100 text-slate-800"}`}>{i.quantidade}×</span>
-                <span className={nivel ? "text-slate-600" : ""}>{nomeItem(i)}
-                  {i.reservar_para_unidade_id && <span className="text-slate-500"> · dedicado para: {nomeUn.get(i.reservar_para_unidade_id)}</span>}
-                  {i.reservado_unidade_id && <span className="text-slate-500"> · sai do dedicado de: {nomeUn.get(i.reservado_unidade_id)}</span>}</span>
-                {f && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">faltam {f.falta} · livre {f.livre}</span>}
-              </li>
-            );
+            const extra = [i.reservar_para_unidade_id && `dedicado para: ${nomeUn.get(i.reservar_para_unidade_id)}`, i.reservado_unidade_id && `sai do dedicado de: ${nomeUn.get(i.reservado_unidade_id)}`].filter(Boolean).join(" · ");
+            return { id: i.id, nivel: nivel as 0 | 1, quantidade: i.quantidade, nome: nomeItem(i), extra: extra || undefined, separado: !!i.separado, falta: f ? { falta: f.falta, livre: f.livre } : null };
           })}
+          rodapeExtra={<>
           {s.solicitacao_dedicado.map((d) => {
             const junto = dedicadoJunto?.(d.unidade_id) ?? [];
             return (
@@ -175,7 +177,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
               {s.unidade_id && (dedicadoJunto?.(s.unidade_id) ?? []).length > 0 && <span className="text-slate-600">: {dedicadoJunto!(s.unidade_id).join(", ")}</span>}</li>
           )}
           {linhas.length === 0 && s.solicitacao_dedicado.length === 0 && s.tipo !== "enviar_dedicado" && <li className="px-3 py-2 text-slate-500">Sem itens.</li>}
-        </ul>
+          </>} />
       </section>
 
       <aside className="space-y-3">

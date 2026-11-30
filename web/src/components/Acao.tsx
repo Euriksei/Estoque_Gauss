@@ -4,15 +4,17 @@ import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 
 // Botão que chama uma função do banco e atualiza a página.
-export function Acao({ fn, args, texto, confirmar, pedirMotivo, secundario }: {
-  fn: string; args: Record<string, unknown>; texto: string; confirmar?: string; pedirMotivo?: boolean; secundario?: boolean;
+// bloqueado: botão desabilitado com a dica ao lado (ex.: "Marque todos os itens").
+export function Acao({ fn, args, texto, confirmar, pedirMotivo, secundario, bloqueado }: {
+  fn: string; args: Record<string, unknown>; texto: string; confirmar?: string; pedirMotivo?: boolean; secundario?: boolean; bloqueado?: string;
 }) {
   const router = useRouter();
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   return (
     <span>
-      <button className={secundario ? "btn-sec" : "btn"} disabled={ocupado} onClick={async () => {
+      {bloqueado && <span className="mr-2 text-xs text-slate-500">{bloqueado}</span>}
+      <button className={secundario ? "btn-sec" : "btn"} disabled={ocupado || !!bloqueado} title={bloqueado} onClick={async () => {
         if (ocupado) return;
         if (confirmar && !window.confirm(confirmar)) return;
         const extra = pedirMotivo ? { p_motivo: window.prompt("Motivo:") ?? "" } : {};

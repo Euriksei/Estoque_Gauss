@@ -124,6 +124,7 @@ create or replace function public.t_encerrar_envio(p_id bigint, p jsonb) returns
 language plpgsql security definer set search_path = public as $$
 declare v_quem text := current_setting('request.jwt.claim.sub', true); v_mov bigint; v_arq text := 'solicitacao/' || p_id || '/nf.pdf';
 begin
+  update solicitacao_item set separado = true, separado_por = auth.uid(), separado_em = now() where solicitacao_id = p_id;  -- checklist (a RPC é testada no cenário 37)
   perform concluir_separacao(p_id);
   insert into storage.objects (bucket_id, name) values ('notas-fiscais', v_arq) on conflict do nothing;
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
@@ -132,6 +133,14 @@ begin
   return v_mov;
 end $$;
 grant execute on function public.t_encerrar_envio(bigint, jsonb) to authenticated;
+-- Checklist de separação: marca todos os itens (como quem chama) e registra a retirada.
+create or replace function public.t_atender_retirada(p_id bigint, p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+begin
+  update solicitacao_item set separado = true, separado_por = auth.uid(), separado_em = now() where solicitacao_id = p_id;  -- checklist (a RPC é testada no cenário 37)
+  return atender_solicitacao(p_id, p);
+end $$;
+grant execute on function public.t_atender_retirada(bigint, jsonb) to authenticated;
 -- usuários
 insert into auth.users (id,email,raw_user_meta_data) values
  ('00000000-0000-0000-0000-00000000000a','admin@x','{"nome":"Admin"}'),
@@ -1061,14 +1070,14 @@ select coalesce(sum(quantidade), 0) as ze_antes26 from saldo where local_id = :z
 select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_id',:ze23,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',3)))) as r26 \gset
 select aceitar_solicitacao(:r26);
-select atender_solicitacao(:r26, '{}'::jsonb) as rm26 \gset
+select t_atender_retirada(:r26, '{}'::jsonb) as rm26 \gset
 select 'retirada cadastrado: ' || m.tipo || '/' || m.status || ' modo=' || m.modo_envio || ' Ze +' ||
        ((select sum(quantidade) from saldo where local_id = :zel23 and produto_id = :b26) - :ze_antes26)
   from movimentacao m where m.id = :rm26;
 select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_nome','João Avulso','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2)))) as r26b \gset
 select aceitar_solicitacao(:r26b);
-select atender_solicitacao(:r26b, '{}'::jsonb) as rm26b \gset
+select t_atender_retirada(:r26b, '{}'::jsonb) as rm26b \gset
 select 'retirada sem cadastro: ' || m.tipo || ' modo=' || m.modo_envio || ' nome gravado=' || (m.observacao like 'Retirado por: João Avulso%')
        || ' na solicitação=' || (select retirada_tecnico_nome from solicitacao where id = :r26b)
   from movimentacao m where m.id = :rm26b;
@@ -1230,7 +1239,7 @@ select 'saída avulso: unidade=' || coalesce(unidade_id::text, 'nula') || ' clie
 select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'cliente_avulso','Beltrano SA','origem_id',:n23,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as r32 \gset
 select aceitar_solicitacao(:r32);
-select atender_solicitacao(:r32, '{}'::jsonb) as rm32 \gset
+select t_atender_retirada(:r32, '{}'::jsonb) as rm32 \gset
 select 'separação avulso: ' || s.status || ' view=' || (select cliente_avulso || '/' || tecnico_nao_cadastrado from solicitacao_acoes where id = :r32)
        || ' mov=' || m.modo_envio || '/' || m.tecnico_nao_cadastrado || '/' || m.cliente_avulso || ' obs=' || split_part(m.observacao, E'\n', 1)
   from solicitacao s join movimentacao m on m.id = s.movimentacao_id where s.id = :r32;
@@ -1379,6 +1388,7 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a'
 select concluir_separacao(:n36);
 \set ON_ERROR_STOP on
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :n36;  -- checklist
 select concluir_separacao(:n36);
 select 'separação concluída: ' || situacao || ' por=' || separado_por_nome || ' pode_concluir_envio(operador)=' || pode_concluir_envio
        || ' sla_cumprido=' || coalesce(sla_cumprido::text, 'nulo') || ' doc=' || destinatario_documento || ' pode_editar_envio=' || pode_editar_envio
@@ -1418,7 +1428,7 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a'
 select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as w36 \gset
 select aceitar_solicitacao(:w36);
-select atender_solicitacao(:w36, '{}'::jsonb) is not null as retirada_ok;
+select t_atender_retirada(:w36, '{}'::jsonb) is not null as retirada_ok;
 select 'retirada: ' || status || ' sla_cumprido=' || coalesce((select sla_cumprido::text from solicitacao_acoes where id = :w36), 'nulo') from solicitacao where id = :w36;
 
 \echo '--- empresa_config: operador não edita, admin edita; valor e peso do item'
@@ -1428,3 +1438,40 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a'
 update empresa_config set cnpj = '00.000.000/0001-00' where id = 1;
 update produto set valor_unitario = 150.50, peso_kg = 0.250 where id = :b26;
 select 'empresa: ' || nome || ' cnpj=' || cnpj || ' item=' || (select valor_unitario || '/' || peso_kg from produto where id = :b26) from empresa_config;
+
+\echo '--- 37. Checklist de separação por item'
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1), jsonb_build_object('produto_id',:m26,'quantidade',1,'condicao','vivo')))) as x37 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:x37);
+select min(id) as i37a, max(id) as i37b from solicitacao_item where solicitacao_id = :x37 \gset
+\set ON_ERROR_STOP off
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
+\echo '--- quem não é responsável marca (deve falhar)'
+select marcar_item_separado(:i37a, true);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\echo '--- concluir com item faltando (deve falhar)'
+select marcar_item_separado(:i37a, true);
+select concluir_separacao(:x37);
+\set ON_ERROR_STOP on
+select 'checklist: ' || itens_separados || '/' || itens_total || ' marcado por=' || (select fn_nome_usuario(separado_por) || ' em=' || (separado_em is not null) from solicitacao_item where id = :i37a)
+  from solicitacao_acoes where id = :x37;
+select marcar_item_separado(:i37b, true);
+select marcar_item_separado(:i37b, false);
+select 'desmarcado: ' || (not separado and separado_por is null and separado_em is null) from solicitacao_item where id = :i37b;
+select marcar_item_separado(:i37b, true);
+select concluir_separacao(:x37);
+select 'todos marcados: ' || situacao || ' ' || itens_separados || '/' || itens_total from solicitacao_acoes where id = :x37;
+\set ON_ERROR_STOP off
+\echo '--- marcar fora de em produção (deve falhar)'
+select marcar_item_separado(:i37b, false);
+\echo '--- retirada com item não marcado (deve falhar)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as y37 \gset
+select aceitar_solicitacao(:y37);
+select atender_solicitacao(:y37, '{}'::jsonb);
+\set ON_ERROR_STOP on
+select 'retirada com todos marcados: ' || (t_atender_retirada(:y37, '{}'::jsonb) is not null);

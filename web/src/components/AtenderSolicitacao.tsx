@@ -10,9 +10,10 @@ import { CHIPS, MODOS, MODOS_COM_RASTREIO, VINCULOS, hojeSP, type Tecnico } from
 //  - "chegada": retirar dedicado chegou (data) -> devolução de cliente já dedicada.
 // Módulos do pedido sem chip definido pedem o chip (chave = solicitacao_item.id).
 // Envio de dispositivo: encerra com o código de rastreio (obrigatório) e, se o endereço ficou "a definir", pede o endereço.
-export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [], envioDispositivo, enderecoIndefinido }: {
+export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [], envioDispositivo, enderecoIndefinido, bloqueado }: {
   id: number; tipo: "transferencia" | "cliente" | "chegada" | "retirada"; modulos: { id: number; nome: string }[]; tecnicos?: Tecnico[];
   envioDispositivo?: boolean; enderecoIndefinido?: boolean;
+  bloqueado?: string; // botão desabilitado com dica (ex.: checklist incompleto)
 }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
@@ -46,7 +47,7 @@ export function AtenderSolicitacao({ id, tipo, modulos, tecnicos = [], envioDisp
     router.refresh();
   }
 
-  if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>{rotulo}</button>;
+  if (!aberto) return <span className="inline-flex items-center gap-2">{bloqueado && <span className="text-xs text-slate-500">{bloqueado}</span>}<button type="button" className="btn" disabled={!!bloqueado} title={bloqueado} onClick={() => setAberto(true)}>{rotulo}</button></span>;
   return (
     <form onSubmit={enviar} className="grid gap-2 rounded border border-slate-200 p-3 sm:grid-cols-4">
       <label className="text-xs">{tipo === "chegada" ? "Data da chegada" : tipo === "retirada" ? "Data da retirada" : "Data de envio"}

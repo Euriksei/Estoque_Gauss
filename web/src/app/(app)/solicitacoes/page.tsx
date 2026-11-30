@@ -43,7 +43,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
   const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
   const ULTIMAS = 30;
-  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em";
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total";
   const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
@@ -117,11 +117,16 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               const outroResponsavel = sit === "em_producao" && !a?.pode_atender && !a?.pode_concluir_separacao && !!a?.responsavel_id && !sou && !!a?.pode_trocar_responsavel;
               // Declaração de conteúdo: envio em aguardando NF ou concluído.
               const dc = envioDisp && (sit === "aguardando_nf" || sit === "atendida");
+              // Checklist de separação: em produção; marca o responsável (ou o admin).
+              const tot = a?.itens_total ?? s.solicitacao_item.length;
+              const sep = a?.itens_separados ?? s.solicitacao_item.filter((i) => i.separado).length;
+              const faltaMarcar = sit === "em_producao" && sep < tot ? "Marque todos os itens" : undefined;
               return (
                 <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
                   nomeTecnico={nomeTec} faltando={a?.itens_faltando} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={sou} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
                   separadoPor={a?.separado_por_nome} separadoEm={a?.separado_em}
                   nf={a?.nf_arquivo ? <><AbrirNf caminho={a.nf_arquivo} numero={a.nf_numero} />{a.nf_anexada_por_nome && <p className="text-xs text-slate-600">anexada por {a.nf_anexada_por_nome}</p>}</> : a?.nf_numero ? <strong>NF {a.nf_numero}</strong> : undefined}
+                  checklist={sit === "em_producao" ? { podeMarcar: sou || usuario.perfil === "admin" } : undefined}
                   acaoCard={dc && sit === "aguardando_nf" ? <LinkDeclaracao id={s.id} icone /> : undefined}
                   responsavelNode={<ResponsavelMenu id={s.id} nome={a?.responsavel_nome ?? null} atual={a?.responsavel_id ?? null} eu={usuario.id} souEu={sou}
                     podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "aguardando_nf"].includes(sit)} usuarios={(elegiveis.data ?? []) as { id: string; nome: string }[]} />}
@@ -131,10 +136,10 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
                   {a?.pode_aceitar && sit === "em_compra" && <AceitarEmCompra id={s.id} />}
                   {a?.em_compra && !a.pode_aceitar && <span className="inline-flex items-center gap-2"><span className="text-xs text-slate-500">Aguardando chegada do item no estoque</span><button type="button" className="inline-flex cursor-not-allowed items-center rounded-lg bg-slate-200 px-4 py-2 text-sm font-semibold text-slate-500" disabled>Aceitar</button></span>}
                   {dc && <LinkDeclaracao id={s.id} />}
-                  {a?.pode_concluir_separacao && <Acao fn="concluir_separacao" args={{ p_solicitacao: s.id }} texto="Separação concluída" />}
+                  {a?.pode_concluir_separacao && <Acao fn="concluir_separacao" args={{ p_solicitacao: s.id }} texto="Separação concluída" bloqueado={faltaMarcar} />}
                   {a?.pode_concluir_envio && <ConcluirEnvio id={s.id} enderecoIndefinido={!!s.endereco_indefinido} />}
                   {sit === "aguardando_nf" && !a?.pode_concluir_envio && <span className="text-xs text-slate-600">Aguardando NF: só o líder de estoque ou o administrador conclui</span>}
-                  {a?.pode_atender && !envioDisp && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} />}
+                  {a?.pode_atender && !envioDisp && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} bloqueado={s.tipo === "separacao_retirada" ? faltaMarcar : undefined} />}
                   {outroResponsavel && (
                     <span className="inline-flex flex-wrap items-center gap-2">
                       <span className="text-xs text-slate-600">Só o responsável ({a?.responsavel_nome ?? "-"}) pode {envioDisp ? "concluir a separação" : "encerrar"}</span>

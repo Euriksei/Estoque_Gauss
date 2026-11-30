@@ -84,7 +84,7 @@ export type Pedido = {
   envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
   envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
   cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null; destinatario_documento?: string | null;
-  solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; produto: { nome: string; usa_chip: boolean } | null }[];
+  solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; separado?: boolean; produto: { nome: string; usa_chip: boolean } | null }[];
   solicitacao_dedicado: { unidade_id: number }[];
 };
 // Item que falta no estoque livre da origem (solicitação em compra).
@@ -94,9 +94,9 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   sou_responsavel?: boolean; pode_trocar_responsavel?: boolean; aceita_em_compra?: boolean;
   pode_concluir_separacao?: boolean; pode_concluir_envio?: boolean; nf_numero?: string | null; nf_arquivo?: string | null;
   nf_anexada_por_nome?: string | null; nf_anexada_em?: string | null; separado_por_nome?: string | null; separado_em?: string | null;
-  sla_cumprido?: boolean | null; pode_editar_envio?: boolean };
+  sla_cumprido?: boolean | null; pode_editar_envio?: boolean; itens_separados?: number; itens_total?: number };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",
