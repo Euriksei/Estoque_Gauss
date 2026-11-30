@@ -21,13 +21,48 @@ type Props = {
   valido?: (it: ItemForm) => boolean; // card verde quando o item está completo
   aviso?: (it: ItemForm) => string | null; // aviso âmbar no card (ex.: sem estoque)
   permiteVazio?: boolean; // deixa tirar a última linha (pedido que leva só dedicado)
+  // Saldo livre no estoque de origem por item + chip ("novo" = sem chip); null = não mostrar (entrada, ajuste...).
+  // Com ele, o card mostra "Disponível" no item e "(disp. N)" em cada opção do kit, descontando o que os outros cards já usam.
+  saldo?: (produto_id: number, condicao: string) => number | null;
 };
 
 export const itemVazio = (): ItemForm => ({ produto_id: "", quantidade: 1 });
 
-export function ItensEditor({ itens, onChange, produtos, associados, unidades, reserva = "nenhuma", permiteNegativo, chicote = "nenhum", chip = "sim", disponivel, permiteVazio, cards, valido, aviso }: Props) {
+export function ItensEditor({ itens, onChange, produtos, associados, unidades, reserva = "nenhuma", permiteNegativo, chicote = "nenhum", chip = "sim", disponivel, permiteVazio, cards, valido, aviso, saldo }: Props) {
   const nomeUn = (u: Unidade) => nomeUnidade(u);
   const nomeProd = new Map(produtos.map((p) => [p.id, p.nome]));
+
+  // Uso de cada card (item principal + periféricos marcados do kit), por item|chip. O kit consome qtd do item x qtd do periférico.
+  const usaChipP = (pid: number) => !!produtos.find((p) => p.id === pid)?.usa_chip;
+  const chaveS = (pid: number, cond: string) => `${pid}|${cond}`;
+  const usoCard = (it: ItemForm) => {
+    const m = new Map<string, number>();
+    if (it.produto_id === "") return m;
+    const add = (k: string, q: number) => m.set(k, (m.get(k) ?? 0) + q);
+    if (!usaChipP(it.produto_id) || it.chip) add(chaveS(it.produto_id, usaChipP(it.produto_id) ? it.chip! : "novo"), it.quantidade || 0);
+    for (const l of linhasKit(it, associados)) if (l.on && l.qtd > 0) add(chaveS(l.produto_id, "novo"), l.qtd);
+    return m;
+  };
+  const usos = saldo ? itens.map(usoCard) : [];
+  const usoTotal = new Map<string, number>();
+  for (const u of usos) for (const [k, q] of u) usoTotal.set(k, (usoTotal.get(k) ?? 0) + q);
+  // Disponível para o card i = saldo − o que os OUTROS cards já pedem do mesmo item.
+  const dispCard = (i: number, pid: number, cond = "novo") => {
+    const s = saldo?.(pid, cond);
+    if (s == null) return null;
+    const k = chaveS(pid, cond);
+    return Math.max(0, s - ((usoTotal.get(k) ?? 0) - (usos[i]?.get(k) ?? 0)));
+  };
+  const faltaCard = (i: number) => !!saldo && [...(usos[i] ?? new Map<string, number>()).entries()]
+    .some(([k, q]) => { const [pid, cond] = k.split("|"); const d = dispCard(i, Number(pid), cond); return d != null && q > d; });
+  // "(disp. N)" em cinza; na opção escolhida sem saldo suficiente, âmbar "disp. N, precisa M".
+  const dispTxt = (i: number, pid: number, escolhido: boolean, cond = "novo") => {
+    const d = dispCard(i, pid, cond);
+    if (d == null) return null;
+    const precisa = escolhido ? usos[i]?.get(chaveS(pid, cond)) ?? 0 : 0;
+    const falta = escolhido && precisa > d;
+    return <span className={`text-xs ${falta ? "font-medium text-amber-700" : "text-slate-500"}`}>({falta ? `disp. ${d}, precisa ${precisa}` : `disp. ${d}`})</span>;
+  };
 
   function mudar(i: number, parte: Partial<ItemForm>) {
     onChange(itens.map((it, k) => (k === i ? { ...it, ...parte } : it)));
@@ -36,10 +71,18 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
   return (
     <div className="space-y-2">
       {itens.map((it, i) => (
-        <div key={i} className={`grid grid-cols-12 items-end gap-2 ${cards ? `rounded-lg border p-3 ${aviso?.(it) ? "border-yellow-300 bg-yellow-50" : valido?.(it) ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}` : ""}`}>
+        <div key={i} className={`grid grid-cols-12 items-end gap-2 ${cards ? `rounded-lg border p-3 ${aviso?.(it) || faltaCard(i) ? "border-yellow-300 bg-yellow-50" : valido?.(it) ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}` : ""}`}>
           <div className="col-span-12 text-xs sm:col-span-5">{(cards || i === 0) && <span className="block">Item</span>}
             <Busca required value={it.produto_id} onChange={(v) => { const ob = !!produtos.find((p) => p.id === v)?.kit_escolha_obrigatoria; mudar(i, { produto_id: v, chip: undefined, kitObrigatorio: ob || undefined, kitAberto: ob || undefined, kit: undefined, kitGrupo: undefined }); }} placeholder="Digite para buscar o item"
               opcoes={produtos.map((p) => ({ value: p.id, label: p.nome }))} />
+            {saldo && it.produto_id !== "" && (!usaChipP(it.produto_id) || it.chip) && (() => {
+              const cond = usaChipP(it.produto_id) ? it.chip! : "novo";
+              const d = dispCard(i, it.produto_id, cond);
+              if (d == null) return null;
+              const precisa = usos[i]?.get(chaveS(it.produto_id, cond)) ?? 0;
+              return <span data-disponivel={d} className={`mt-0.5 block ${precisa > d ? "font-medium text-amber-700" : "text-slate-600"}`}>
+                Disponível: {d}{precisa > d && ` (precisa ${precisa})`}</span>;
+            })()}
           </div>
           {permiteNegativo && (
             <label className="col-span-5 text-xs sm:col-span-2">{(cards || i === 0) && "Ajuste"}
@@ -85,6 +128,7 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
             const linhas = linhasKit(it, associados);
             const grupos = [...new Set(associados.filter((a) => a.produto_id === it.produto_id && a.grupo).map((a) => a.grupo as string))];
             const disp = (l: LinhaKit) => {
+              if (saldo) return dispTxt(i, l.produto_id, l.on);
               const d = l.on ? disponivel?.({ produto_id: l.produto_id, quantidade: l.qtd, reservado_unidade_id: it.reservado_unidade_id, reservar_para_unidade_id: it.reservar_para_unidade_id, sentido: it.sentido }) : null;
               return d && <span className={`text-xs ${d.passou ? "font-medium text-marca-700" : "text-slate-500"}`}>disponível: {d.disponivel}</span>;
             };
@@ -102,7 +146,7 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
                 {it.kitObrigatorio ? <p>Kit <span className="text-xs text-slate-500">(escolha uma opção em cada grupo)</span></p> : <label className="flex flex-wrap items-center gap-2">
                   <input type="checkbox" checked={!it.kitAberto} onChange={(e) => mudar(i, { kitAberto: !e.target.checked, kit: undefined, kitGrupo: undefined })} />
                   Kit completo
-                  <span className="text-xs text-slate-500">({linhasKit({ ...it, kitAberto: false }, associados).filter((l) => l.on).map((l) => nomeProd.get(l.produto_id)).join(", ") || "nada obrigatório"})</span>
+                  <span className="text-xs text-slate-500">({linhasKit({ ...it, kitAberto: false }, associados).filter((l) => l.on).map((l, k, arr) => <span key={l.chave}>{nomeProd.get(l.produto_id)}{saldo && <> {dispTxt(i, l.produto_id, true)}</>}{k < arr.length - 1 && ", "}</span>)}{linhasKit({ ...it, kitAberto: false }, associados).every((l) => !l.on) && "nada obrigatório"})</span>
                 </label>}
                 {it.kitAberto && !it.kitObrigatorio && <p className="text-xs text-slate-500">Marque o que vai junto (a quantidade é a do kit).</p>}
                 {it.kitAberto && linhas.filter((l) => !l.grupo && l.nivel === 0).map((l) => [linha(l), ...linhas.filter((x) => x.pai === l.produto_id && l.on).map(linha)])}
@@ -119,7 +163,7 @@ export function ItensEditor({ itens, onChange, produtos, associados, unidades, r
                                 onChange={() => mudar(i, { kitGrupo: { ...it.kitGrupo, [g]: a.associado_id } })} />
                               {a.associado_id ? nomeProd.get(a.associado_id) : g.toLowerCase().startsWith("case") ? "Nenhuma" : "Nenhum"}
                             </label>
-                            {l && disp(l)}
+                            {saldo ? a.associado_id !== 0 && dispTxt(i, a.associado_id, !!l) : l && disp(l)}
                           </div>
                           {l && linhas.filter((x) => x.pai === l.produto_id).map(linha)}
                         </div>

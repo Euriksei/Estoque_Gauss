@@ -79,7 +79,9 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
 
   // Card verde quando o item está completo; amarelo quando a saída passa do saldo.
   const itemValido = (it: ItemForm) => it.produto_id !== "" && it.quantidade > 0 && (!usaChip(it.produto_id) || !!it.chip) && !kitPendente([it], associados);
-  const semSaldo = (it: ItemForm) => (dispLinha(it)?.passou ? "Sem saldo suficiente neste estoque" : null);
+  const semSaldo = (it: ItemForm) => (tipo === "AJUSTE" && dispLinha(it)?.passou ? "Sem saldo suficiente neste estoque" : null);
+  // Saldo livre do estoque escolhido para o card (item e kit). No ajuste vale o "Disponível" por reserva (dispLinha).
+  const saldoCard = confere && tipo !== "AJUSTE" ? (pid: number, cond: string) => disponivel.get(`${pid}|${cond}|`) ?? 0 : undefined;
 
   // Volta o formulário ao estado inicial (tipo padrão, hoje, sem itens, campos limpos).
   function limpar() {
@@ -231,7 +233,7 @@ export function MovimentarForm({ saldo, tipos, locais, produtos, unidades, assoc
       )}
 
       <ItensEditor key={tipo} itens={itens} onChange={setItens} produtos={produtos} associados={associados}
-        chicote="sim" chip="sim" disponivel={dispLinha} cards valido={itemValido} aviso={semSaldo}
+        chicote="sim" chip="sim" disponivel={tipo === "AJUSTE" ? dispLinha : undefined} saldo={saldoCard} cards valido={itemValido} aviso={semSaldo}
         unidades={unidades} reserva={tipo === "AJUSTE" ? "reservar" : "nenhuma"} permiteNegativo={tipo === "AJUSTE"} />
 
       <label className="block text-sm">{tipo === "AJUSTE" ? "Justificativa (obrigatória; escolha Aumentar ou Reduzir em cada item)" : tipo === "DESCARTE" ? "Justificativa (obrigatória)" : "Observação"}

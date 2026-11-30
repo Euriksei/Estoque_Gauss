@@ -196,7 +196,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Itens</p>
-        <ItensEditor itens={itens} onChange={setItens} produtos={produtos} associados={associados} unidades={unidades} chicote="sim" chip="sim" cards permiteVazio valido={itemValido} aviso={(it) => (semEstoque(it) ? "Sem estoque: vai para compra" : null)} />
+        <ItensEditor itens={itens} onChange={setItens} produtos={produtos} associados={associados} unidades={unidades} chicote="sim" chip="sim" cards permiteVazio saldo={origem === "" ? undefined : (pid, cond) => livre.get(chaveS(pid, cond)) ?? 0} valido={itemValido} aviso={(it) => (semEstoque(it) ? "Sem estoque: vai para compra" : null)} />
       </div>
 
       {envio ? (
