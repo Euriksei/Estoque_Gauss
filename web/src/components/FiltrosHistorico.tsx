@@ -2,8 +2,8 @@
 import { useState } from "react";
 
 // Filtros do Histórico (GET na própria URL: o filtro roda no servidor). No celular ficam atrás do botão "Filtros".
-export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, tipos, usuarios }: {
-  periodo: string; de: string; ate: string; q: string; tipo: string; usuario: string;
+export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, situacao = "", tipos, usuarios }: {
+  periodo: string; de: string; ate: string; q: string; tipo: string; usuario: string; situacao?: string;
   tipos: [string, string][]; usuarios: { id: string; nome: string }[];
 }) {
   const [aberto, setAberto] = useState(false);
@@ -45,6 +45,10 @@ export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, tipos, us
             {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
           </select>
         )}
+        <select name="situacao" defaultValue={situacao} className="campo w-auto" aria-label="Situação da solicitação">
+          <option value="">Todas as situações</option>
+          <option value="encerrada_parcial">Encerrada parcialmente</option>
+        </select>
         <button className="btn-sec">Filtrar</button>
       </form>
     </div>

@@ -29,6 +29,10 @@ const EV: Record<string, { cor: string; icone: string; titulo: string }> = {
   envio_concluido: { cor: "bg-emerald-600", icone: "✉", titulo: "Envio concluído" },
   retirada_confirmada: { cor: "bg-emerald-600", icone: "✔", titulo: "Retirada confirmada" },
   voltou_etapa: { cor: "bg-amber-500", icone: "↩", titulo: "Voltou etapa" },
+  separacao_parcial: { cor: "bg-orange-400", icone: "◐", titulo: "Separação parcial" },
+  entrega_parcial: { cor: "bg-orange-500", icone: "✉", titulo: "Entrega parcial" },
+  restante_retomado: { cor: "bg-sky-500", icone: "↻", titulo: "Restante retomado" },
+  nf_solicitada: { cor: "bg-violet-400", icone: "✎", titulo: "NF solicitada" },
 };
 const SENTIDO = (tipo: string) => ["envio_dispositivo", "enviar_cliente", "enviar_dedicado"].includes(tipo) ? "Envio" : ["separacao_retirada", "retirar_dedicado"].includes(tipo) ? "Retirada" : "Transferência";
 

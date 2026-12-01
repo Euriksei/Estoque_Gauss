@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
+import { mesclarEnvio, useCep } from "@/lib/cep";
 
 export type Empresa = { nome: string; endereco: string; cidade: string; uf: string; cep: string; cnpj: string };
 export type LinhaDC = { nome: string; quantidade: number; valorUnit: number | null; pesoKg: number | null };
@@ -171,6 +172,7 @@ function EditarEnvio({ id, destino, fechar }: { id: number; destino: DestinoDC; 
   });
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
+  const cep = useCep((novo, anterior) => setV((x) => mesclarEnvio(x, novo, anterior)));
   const campos: [string, string, string][] = [["envio_remetente", "Remetente (quem recebe)", "sm:col-span-2"], ["envio_cep", "CEP", ""], ["envio_uf", "UF", ""],
     ["envio_rua", "Rua", "sm:col-span-2"], ["envio_numero", "Número", ""], ["envio_complemento", "Complemento", ""],
     ["envio_bairro", "Bairro", "sm:col-span-2"], ["envio_cidade", "Cidade", "sm:col-span-2"], ["destinatario_documento", "CPF/CNPJ do destinatário", "sm:col-span-2"]];
@@ -187,7 +189,11 @@ function EditarEnvio({ id, destino, fechar }: { id: number; destino: DestinoDC; 
     }}>
       {campos.map(([k, n, c]) => (
         <label key={k} className={`text-xs ${c}`}>{n}
-          <input className="campo" value={v[k]} maxLength={k === "envio_uf" ? 2 : undefined} onChange={(e) => setV({ ...v, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : e.target.value })} />
+          {k === "envio_cep" && !!cep.dica && <span className={`ml-2 text-xs ${cep.buscando ? "text-slate-500" : "text-amber-700"}`} aria-live="polite">{cep.dica}</span>}
+          <input className="campo" value={v[k]} maxLength={k === "envio_uf" ? 2 : undefined}
+            ref={k === "envio_numero" ? cep.numeroRef : undefined} inputMode={k === "envio_cep" ? "numeric" : undefined}
+            onBlur={k === "envio_cep" ? () => void cep.consultar(v.envio_cep) : undefined}
+            onChange={(e) => setV({ ...v, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : k === "envio_cep" ? cep.mudou(e.target.value) : e.target.value })} />
         </label>
       ))}
       <div className="flex items-center gap-2 sm:col-span-4">

@@ -1541,3 +1541,133 @@ select 'evento: ' || detalhe from operacao_linha_tempo where solicitacao_id = :w
 \echo '--- atendida volta a etapa (deve falhar)'
 select voltar_etapa(:w38);
 \set ON_ERROR_STOP on
+
+\echo '--- 39. Ajustes 10: NF solicitada em Aguardando NF; responsável líder em Aguardando NF'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as v39 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:v39);
+\set ON_ERROR_STOP off
+\echo '--- marcar NF solicitada fora de aguardando_nf (deve falhar)'
+select marcar_nf_solicitada(:v39, true);
+\set ON_ERROR_STOP on
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :v39;
+select concluir_separacao(:v39);
+\set ON_ERROR_STOP off
+\echo '--- operador não responsável marca NF solicitada (deve falhar)'
+select marcar_nf_solicitada(:v39, true);
+\echo '--- operador comum como responsável em aguardando_nf (deve falhar)'
+select definir_responsavel(:v39, '00000000-0000-0000-0000-0000000000b1');
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select 'antes: nf_solicitada=' || nf_solicitada || ' pode_marcar(líder)=' || pode_marcar_nf_solicitada from solicitacao_acoes where id = :v39;
+select marcar_nf_solicitada(:v39, true);
+select 'marcada: ' || nf_solicitada || ' por=' || nf_solicitada_por_nome || ' em=' || (nf_solicitada_em is not null) from solicitacao_acoes where id = :v39;
+select marcar_nf_solicitada(:v39, false);
+select 'desmarcada: ' || nf_solicitada || ' por=' || coalesce(nf_solicitada_por_nome, '-') || ' em=' || (nf_solicitada_em is not null) from solicitacao_acoes where id = :v39;
+select marcar_nf_solicitada(:v39, true);
+select 'trajeto NF: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :v39 and evento = 'nf_solicitada';
+select voltar_etapa(:v39, 'teste');
+select 'voltou: ' || s.status || ' nf_solicitada=' || s.nf_solicitada || ' por=' || coalesce(s.nf_solicitada_por::text, '-') || ' em=' || coalesce(s.nf_solicitada_em::text, '-') from solicitacao s where id = :v39;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select concluir_separacao(:v39);
+select 'reavançou: ' || situacao || ' responsável=' || responsavel_nome || ' nf_solicitada=' || nf_solicitada from solicitacao_acoes where id = :v39;
+
+\echo '--- 40. Ajustes 11: encerrar parcialmente (envio e retirada), retomar restante, cancelar o restante'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1), jsonb_build_object('produto_id',:cr23,'quantidade',1),
+                            jsonb_build_object('produto_id',:m26,'condicao','vivo','quantidade',1)))) as v40 \gset
+select (select id from solicitacao_item where solicitacao_id = :v40 and produto_id = :b26) as i40b,
+       (select id from solicitacao_item where solicitacao_id = :v40 and produto_id = :cr23) as i40c,
+       (select id from solicitacao_item where solicitacao_id = :v40 and produto_id = :m26) as i40m \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:v40);
+\set ON_ERROR_STOP off
+\echo '--- parcial com nada marcado (deve falhar)'
+select concluir_separacao_parcial(:v40);
+\set ON_ERROR_STOP on
+select marcar_item_separado(:i40b, true), marcar_item_separado(:i40c, true), marcar_item_separado(:i40m, true);
+\set ON_ERROR_STOP off
+\echo '--- parcial com tudo marcado (deve falhar)'
+select concluir_separacao_parcial(:v40);
+\set ON_ERROR_STOP on
+select marcar_item_separado(:i40c, false);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- quem não é o responsável conclui parcial (admin, deve falhar)'
+select concluir_separacao_parcial(:v40);
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select concluir_separacao_parcial(:v40, 'cabo em falta');
+select 'parcial: ' || situacao || ' parcial=' || parcial || ' responsável=' || responsavel_nome || ' separados=' || itens_separados || '/' || itens_total
+  from solicitacao_acoes where id = :v40;
+reset role;
+select (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) as b40,
+       (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) as c40,
+       (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :m26) as m40 \gset
+insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :v40 || '/nf1.pdf'), ('notas-fiscais', 'solicitacao/' || :v40 || '/nf2.pdf');
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select concluir_envio(:v40, 'NF-40A', 'solicitacao/' || :v40 || '/nf1.pdf', 'BR40A',
+  jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+reset role;
+select 'entrega 1: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :b40)
+    || ' Cabo ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) - :c40)
+    || ' FMC ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :m26) - :m40)
+  from solicitacao s where s.id = :v40;
+set role authenticated;
+select 'encerrada parcial: ' || situacao || ' atendidos=' || itens_atendidos || '/' || itens_total || ' pode_retomar(líder)=' || pode_retomar_restante
+  from solicitacao_acoes where id = :v40;
+\set ON_ERROR_STOP off
+\echo '--- voltar etapa de encerrada_parcial (deve falhar)'
+select voltar_etapa(:v40);
+\set ON_ERROR_STOP on
+select retomar_restante(:v40);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'retomada: ' || situacao || ' responsável=' || responsavel_nome || ' separados=' || itens_separados || ' atendidos=' || itens_atendidos
+  from solicitacao_acoes where id = :v40;
+\set ON_ERROR_STOP off
+\echo '--- marcar linha já entregue (deve falhar)'
+select marcar_item_separado(:i40b, false);
+\set ON_ERROR_STOP on
+select marcar_item_separado(:i40c, true);
+select concluir_separacao(:v40);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select concluir_envio(:v40, 'NF-40B', 'solicitacao/' || :v40 || '/nf2.pdf', 'BR40B') is not null;
+reset role;
+select 'entrega 2: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :b40)
+    || ' Cabo ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) - :c40)
+    || ' FMC ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :m26) - :m40)
+    || ' entregas=' || (select count(*) from solicitacao_entrega e where e.solicitacao_id = s.id)
+  from solicitacao s where s.id = :v40;
+set role authenticated;
+select 'trajeto: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :v40;
+select 'evento: ' || detalhe from operacao_linha_tempo where solicitacao_id = :v40 and evento in ('separacao_parcial','entrega_parcial','restante_retomado') order by quando;
+
+\echo '--- retirada parcial e cancelamento do restante'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','tecnico_nao_cadastrado',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1), jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as w40 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:w40);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :w40 and i.produto_id = :b26;
+select concluir_separacao_parcial(:w40);
+reset role;
+select (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) as bw40,
+       (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) as cw40 \gset
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select confirmar_retirada(:w40) is not null;
+reset role;
+select 'retirada parcial: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :bw40)
+    || ' Cabo ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) - :cw40)
+  from solicitacao s where s.id = :w40;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select cancelar_solicitacao(:w40);
+reset role;
+select 'cancelada: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :bw40)
+  from solicitacao s where s.id = :w40;
+set role authenticated;

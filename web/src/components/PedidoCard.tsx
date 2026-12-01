@@ -8,11 +8,11 @@ const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-di
 
 // Faixa à esquerda e badge por situação.
 const FAIXA: Record<string, string> = {
-  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
+  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", encerrada_parcial: "border-l-orange-600", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
   recebido: "border-l-emerald-500", atendida: "border-l-emerald-500", cancelada: "border-l-red-300",
 };
 const BADGE: Record<string, string> = {
-  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
+  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
 
@@ -39,7 +39,7 @@ function BadgeSentido({ tipo }: { tipo: string }) {
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -56,6 +56,9 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   separadoPor?: string | null; // quem concluiu a separação (envio)
   separadoEm?: string | null;
   checklist?: { podeMarcar: boolean }; // em produção: checklist de separação (marcar só o responsável/admin)
+  // Encerrar parcialmente: "entrega" = em Aguardando NF/retirada levando só os marcados; "encerrada" = restante pendente.
+  // texto = selo ("Parcial · X de Y itens" ou "X de Y itens entregues").
+  parcial?: { modo: "entrega" | "encerrada"; texto: string };
   acaoCard?: React.ReactNode; // atalho no card recolhido (ex.: ícone da declaração de conteúdo)
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
@@ -111,9 +114,11 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           </div>
         </div>
         <span className="flex items-center gap-2">
-          {situacao === "em_producao" && s.solicitacao_item.length > 0 && (() => {
-            const feitos = s.solicitacao_item.filter((i) => i.separado).length;
-            const tot = s.solicitacao_item.length;
+          {parcial && <span className="rounded-full bg-orange-200 px-2.5 py-0.5 text-xs font-semibold text-orange-950">{parcial.texto}</span>}
+          {situacao === "em_producao" && s.solicitacao_item.some((i) => !i.atendido) && (() => {
+            const pend = s.solicitacao_item.filter((i) => !i.atendido);
+            const feitos = pend.filter((i) => i.separado).length;
+            const tot = pend.length;
             return <span title="Itens separados" className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${feitos === tot ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{feitos}/{tot}</span>;
           })()}
           {acaoCard}{seloSituacao}</span>
@@ -135,7 +140,10 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           <BadgeSentido tipo={s.tipo} />
           <h2 className="text-2xl font-bold text-marinho-900">{cliente}{naoCadastrado}</h2>
         </div>
-        {seloSituacao}
+        <span className="flex items-center gap-2">
+          {parcial && <span className="rounded-full bg-orange-200 px-2.5 py-0.5 text-xs font-semibold text-orange-950">{parcial.texto}</span>}
+          {seloSituacao}
+        </span>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
         <span>{TIPOS_PEDIDO[s.tipo] ?? s.tipo} #{s.id} · aberto por {s.criador?.nome ?? "-"} em {dataHora(s.criado_em)}</span>
@@ -144,7 +152,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
     </div>
   );
 
-  const encerrada = ["atendida", "cancelada"].includes(situacao);
+  const encerrada = ["atendida", "cancelada", "encerrada_parcial"].includes(situacao);
   // O SLA mede a separação: com separado_em, compara a data da separação; sem ela, compara hoje.
   const slaAtrasado = !!s.sla_data && (separadoEm ? separadoEm.slice(0, 10) > s.sla_data : !encerrada && hojeSP() > s.sla_data);
   const prazoAtrasado = !!s.prazo && !encerrada && hojeSP() > s.prazo;
@@ -162,7 +170,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           linhas={linhas.map(({ i, nivel }) => {
             const f = faltaDe(i);
             const extra = [i.reservar_para_unidade_id && `dedicado para: ${nomeUn.get(i.reservar_para_unidade_id)}`, i.reservado_unidade_id && `sai do dedicado de: ${nomeUn.get(i.reservado_unidade_id)}`].filter(Boolean).join(" · ");
-            return { id: i.id, nivel: nivel as 0 | 1, quantidade: i.quantidade, nome: nomeItem(i), extra: extra || undefined, separado: !!i.separado, falta: f ? { falta: f.falta, livre: f.livre } : null };
+            return { id: i.id, nivel: nivel as 0 | 1, quantidade: i.quantidade, nome: nomeItem(i), extra: extra || undefined, separado: !!i.separado, falta: f ? { falta: f.falta, livre: f.livre } : null,
+              estado: i.atendido ? "entregue" as const : parcial?.modo === "entrega" && !i.separado ? "depois" as const : parcial?.modo === "encerrada" ? "pendente" as const : undefined };
           })}
           rodapeExtra={<>
           {s.solicitacao_dedicado.map((d) => {

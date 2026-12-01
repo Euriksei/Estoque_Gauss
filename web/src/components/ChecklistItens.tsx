@@ -6,6 +6,9 @@ import { rpcSeguro } from "@/lib/supabase/client";
 export type LinhaChecklist = {
   id: number; nivel: 0 | 1; quantidade: number; nome: string; extra?: string; separado: boolean;
   falta?: { falta: number; livre: number } | null;
+  // Encerrar parcialmente: entregue = já saiu numa entrega anterior (travada, fora do progresso);
+  // depois = não vai nesta entrega parcial (esmaecida); pendente = falta entregar (encerrada parcialmente).
+  estado?: "entregue" | "depois" | "pendente";
 };
 
 // Lista de itens da solicitação com o checklist de separação.
@@ -26,12 +29,14 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveServidor]);
 
-  const total = linhas.length;
-  const feitos = linhas.filter((l) => marcado[l.id]).length;
+  const ativas = linhas.filter((l) => l.estado !== "entregue"); // as entregues não contam no progresso
+  const total = ativas.length;
+  const feitos = ativas.filter((l) => marcado[l.id]).length;
   const completo = total > 0 && feitos === total;
 
   async function marcar(ids: number[], valor: boolean) {
-    const alvo = ids.filter((id) => !emVoo.current.has(id) && !!marcado[id] !== valor);
+    const travadas = new Set(linhas.filter((l) => l.estado === "entregue").map((l) => l.id));
+    const alvo = ids.filter((id) => !travadas.has(id) && !emVoo.current.has(id) && !!marcado[id] !== valor);
     if (alvo.length === 0) return;
     alvo.forEach((id) => emVoo.current.add(id));
     setOcupados(new Set(emVoo.current));
@@ -69,7 +74,8 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
       )}
       <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
         {linhas.map((l) => {
-          const ok = !!marcado[l.id];
+          const entregue = l.estado === "entregue";
+          const ok = !entregue && !!marcado[l.id];
           const conteudo = (
             <>
               <span className={`min-w-12 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${l.nivel ? "bg-slate-50 text-slate-600" : "bg-slate-100 text-slate-800"}`}>{l.quantidade}×</span>
@@ -77,12 +83,15 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
                 {l.nome}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
               </span>
               {l.falta && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">faltam {l.falta.falta} · livre {l.falta.livre}</span>}
+              {entregue && <span className="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">✓ entregue</span>}
+              {l.estado === "depois" && <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">fica para depois</span>}
+              {l.estado === "pendente" && <span className="ml-auto rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-900">pendente</span>}
             </>
           );
-          const fundo = ok && mostrarProgresso ? "bg-emerald-50" : "";
+          const fundo = entregue ? "bg-slate-50 text-slate-500" : l.estado === "depois" ? "opacity-50" : l.estado === "pendente" ? "bg-orange-50" : ok && mostrarProgresso ? "bg-emerald-50" : "";
           return (
             <li key={l.id} className={`transition-colors duration-200 motion-reduce:transition-none ${fundo}`}>
-              {podeMarcar ? (
+              {podeMarcar && !entregue ? (
                 <label className={`flex cursor-pointer items-center gap-3 px-3 py-2 ${l.nivel ? "pl-10" : ""}`}>
                   <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={ok} disabled={ocupados.has(l.id)}
                     onChange={(e) => marcar([l.id], e.target.checked)} aria-label={`Separado: ${l.nome}`} />
@@ -90,7 +99,7 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
                 </label>
               ) : (
                 <div className={`flex items-center gap-3 px-3 py-2 ${l.nivel ? "pl-10" : ""}`}>
-                  {mostrarProgresso && <span className={`w-4 text-center font-bold ${ok ? "text-emerald-600" : "text-slate-300"}`} aria-label={ok ? "separado" : "não separado"}>{ok ? "✓" : "·"}</span>}
+                  {mostrarProgresso && !entregue && <span className={`w-4 text-center font-bold ${ok ? "text-emerald-600" : "text-slate-300"}`} aria-label={ok ? "separado" : "não separado"}>{ok ? "✓" : "·"}</span>}
                   {conteudo}
                 </div>
               )}

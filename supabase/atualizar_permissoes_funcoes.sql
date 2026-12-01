@@ -38,7 +38,9 @@ declare
     'public.fn_perfil_efetivo()', 'public.fn_pode_editar_envio(public.solicitacao)', 'public.concluir_separacao(bigint)',
     'public.concluir_envio(bigint,text,text,text,jsonb)', 'public.atualizar_dados_envio(bigint,jsonb)',
     'public.marcar_item_separado(bigint,boolean)', 'public.fn_eventos_solicitacao(bigint)',
-    'public.confirmar_retirada(bigint,integer,text,boolean)', 'public.voltar_etapa(bigint,text)'];
+    'public.confirmar_retirada(bigint,integer,text,boolean)', 'public.voltar_etapa(bigint,text)',
+    'public.marcar_nf_solicitada(bigint,boolean)',
+    'public.concluir_separacao_parcial(bigint,text)', 'public.retomar_restante(bigint)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

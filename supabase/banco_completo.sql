@@ -7171,3 +7171,883 @@ grant execute on function public.fn_eventos_solicitacao(bigint), public.confirma
   public.definir_responsavel(bigint, uuid), public.cancelar_solicitacao(bigint), public.fn_pode_cancelar(solicitacao)
   to authenticated;
 
+-- ================================================================ atualizar_ajustes10
+-- Ajustes 10: marcação "NF solicitada" em Aguardando NF; em Aguardando NF o responsável é sempre um líder de estoque.
+-- Rode uma vez depois de atualizar_ajustes9.sql. Idempotente.
+--  - solicitacao.nf_solicitada/_por/_em e a RPC marcar_nf_solicitada (líder, admin ou responsável; só em aguardando_nf).
+--  - voltar_etapa que sai de aguardando_nf limpa a marcação.
+--  - definir_responsavel em aguardando_nf só aceita líder de estoque.
+--  - Trajeto: "NF solicitada, por X" / "NF solicitada desmarcada, por X".
+--  - concluir_envio já recusa sem o arquivo no bucket notas-fiscais (sem mudança).
+
+alter table public.solicitacao add column if not exists nf_solicitada boolean not null default false;
+alter table public.solicitacao add column if not exists nf_solicitada_por uuid;
+alter table public.solicitacao add column if not exists nf_solicitada_em timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'solicitacao_nf_solicitada_por_fkey') then
+    alter table public.solicitacao add constraint solicitacao_nf_solicitada_por_fkey
+      foreign key (nf_solicitada_por) references public.usuario(id);
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------- Marcar / desmarcar "NF solicitada"
+create or replace function public.marcar_nf_solicitada(p_solicitacao bigint, p_valor boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v boolean := coalesce(p_valor, false);
+begin
+  if fn_perfil() is null then raise exception 'Sem permissão' using errcode = '42501'; end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text <> 'aguardando_nf' then raise exception 'Só em Aguardando NF dá para marcar NF solicitada'; end if;
+  if not (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+          or (s.responsavel_id is not null and s.responsavel_id = auth.uid())) then
+    raise exception 'Só o líder de estoque, o administrador ou o responsável marca NF solicitada' using errcode = '42501';
+  end if;
+  if s.nf_solicitada = v then return; end if;
+  update solicitacao
+     set nf_solicitada = v,
+         nf_solicitada_por = case when v then auth.uid() end,
+         nf_solicitada_em = case when v then now() end
+   where id = p_solicitacao;
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'NF_SOLICITADA',
+          jsonb_build_object('nf_solicitada', s.nf_solicitada), jsonb_build_object('nf_solicitada', v));
+end $$;
+
+create or replace function public.fn_eventos_solicitacao(p_sol bigint)
+returns table (quando timestamptz, usuario_id uuid, acao text, antes jsonb, depois jsonb)
+language sql stable security definer set search_path = public as $$
+  select a.em, a.usuario_id, a.acao, a.antes, a.depois
+    from auditoria a
+   where a.tabela = 'solicitacao' and a.registro_id = p_sol::text and a.acao in ('RESPONSAVEL_LIDER','VOLTAR_ETAPA','NF_SOLICITADA')
+$$;
+
+create or replace function public.definir_responsavel(p_solicitacao bigint, p_usuario uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; u usuario;
+begin
+  if fn_perfil() is null or fn_perfil()::text not in ('admin','operador') then
+    raise exception 'Só administrador e operador trocam o responsável' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text not in ('aberta','em_producao','aguardando_nf','aguardando_retirada') then raise exception 'Solicitação já encerrada'; end if;
+  select * into u from usuario where id = p_usuario;
+  if not found or not u.ativo then raise exception 'Escolha um usuário ativo'; end if;
+  if u.perfil::text not in ('admin','operador','lider_estoque') then
+    raise exception 'O responsável precisa ser administrador, operador ou líder de estoque ativo';
+  end if;
+  if s.status::text = 'aguardando_nf' and u.perfil::text <> 'lider_estoque' then
+    raise exception 'Em Aguardando NF o responsável é o líder de estoque.';
+  end if;
+  if s.responsavel_id is not distinct from p_usuario then return; end if;
+  update solicitacao set responsavel_id = p_usuario where id = p_solicitacao;
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'RESPONSAVEL',
+          jsonb_build_object('responsavel_id', s.responsavel_id), jsonb_build_object('responsavel_id', p_usuario));
+end $$;
+
+create or replace function public.voltar_etapa(p_solicitacao bigint, p_motivo text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_para text; v_resp uuid;
+begin
+  if fn_perfil() is null then raise exception 'Sem permissão' using errcode = '42501'; end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text in ('atendida','cancelada') then raise exception 'Solicitação encerrada não volta etapa'; end if;
+  if not (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+          or (s.responsavel_id is not null and s.responsavel_id = auth.uid())) then
+    raise exception 'Só o líder de estoque, o administrador ou o responsável volta a etapa' using errcode = '42501';
+  end if;
+
+  if s.status::text in ('aguardando_nf','aguardando_retirada') then
+    -- Volta para a separação: o responsável volta a ser quem separou; o checklist continua marcado.
+    -- A NF já anexada continua no Storage, mas sai da solicitação.
+    v_para := 'em_producao';
+    v_resp := coalesce(s.separado_por, s.responsavel_id);
+    update solicitacao set status = 'em_producao', responsavel_id = v_resp, separado_por = null, separado_em = null,
+                           nf_numero = null, nf_arquivo = null, nf_anexada_por = null, nf_anexada_em = null,
+                           nf_solicitada = false, nf_solicitada_por = null, nf_solicitada_em = null
+     where id = p_solicitacao;
+  elsif s.status::text = 'em_producao' then
+    -- Desfaz o aceite: sem responsável e com o checklist desmarcado.
+    v_para := 'aberta';
+    v_resp := null;
+    update solicitacao set status = 'aberta', responsavel_id = null, aceito_por = null, aceito_em = null,
+                           prazo_producao = null, aceita_em_compra = false
+     where id = p_solicitacao;
+    update solicitacao_item set separado = false, separado_por = null, separado_em = null where solicitacao_id = p_solicitacao;
+  else
+    raise exception 'A solicitação já está na primeira etapa';
+  end if;
+
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'VOLTAR_ETAPA',
+          jsonb_build_object('status', s.status::text, 'responsavel_id', s.responsavel_id),
+          jsonb_build_object('status', v_para, 'responsavel_id', v_resp, 'motivo', nullif(btrim(p_motivo), '')));
+end $$;
+
+create or replace view operacao_linha_tempo with (security_invoker = true) as
+  select s.id as solicitacao_id, null::bigint as movimentacao_id, 'aberta'::text as evento, s.criado_em as quando, 1 as ordem,
+         s.tecnico_id as usuario_id, fn_nome_usuario(s.tecnico_id) as usuario_nome,
+         fn_rotulo_tipo_solicitacao(s.tipo) as detalhe,
+         null::text as tipo_movimento, null::text as origem_nome, null::text as destino_nome, null::jsonb as itens, null::text as codigo_rastreio, null::text as cliente_avulso, null::text as nf_arquivo
+    from solicitacao s
+  union all
+  select s.id, null, 'em_compra', s.criado_em, 2, null, null, 'Item sem estoque: foi para compra', null, null, null, null, null, null, null
+    from solicitacao s where s.em_compra_na_criacao
+  union all
+  select s.id, null, 'aceita', s.aceito_em, 3, s.aceito_por, fn_nome_usuario(s.aceito_por),
+         'Responsável: ' || coalesce(fn_nome_usuario(s.aceito_por), '?')
+           || case when s.aceita_em_compra then ' (aceita em compra pelo admin)' else '' end, null, null, null, null, null, null, null
+    from solicitacao s where s.aceito_em is not null
+  union all
+  select s.id, null, 'responsavel_trocado', t.quando, 4, t.usuario_id, fn_nome_usuario(t.usuario_id),
+         'Responsável: ' || coalesce(fn_nome_usuario(t.antes), '—') || ' → ' || coalesce(fn_nome_usuario(t.depois), '—'),
+         null, null, null, null, null, null, null
+    from solicitacao s cross join lateral fn_trocas_responsavel(s.id) t
+  union all
+  select s.id, m.id, 'movimento', m.criado_em, 5, m.criado_por, fn_nome_usuario(m.criado_por),
+         fn_rotulo_movimento(m.tipo::text, m.tipo::text = 'TRANSFERENCIA' and m.tecnico_id is not null),
+         m.tipo::text, lo.nome, coalesce(ld.nome, (select c.nome || ' - ' || u.nome from unidade_cliente u join cliente c on c.id = u.cliente_id where u.id = m.unidade_id),
+                  m.cliente_avulso || ' (não cadastrado)'),
+         (select jsonb_agg(jsonb_build_object('produto_id', i.produto_id, 'nome', p.nome, 'condicao', i.condicao,
+                                              'quantidade', i.quantidade) order by p.nome, i.condicao)
+            from movimentacao_item i join produto p on p.id = i.produto_id where i.movimentacao_id = m.id),
+         m.codigo_rastreio, m.cliente_avulso, m.nf_arquivo
+    from movimentacao m
+    left join solicitacao s on s.movimentacao_id = m.id
+    left join local lo on lo.id = m.local_origem_id
+    left join local ld on ld.id = m.local_destino_id
+  union all
+  select s.id, null, 'finalizada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Finalizado por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?')
+           || case when s.responsavel_id is not null and s.finalizado_por is distinct from s.responsavel_id
+                   then ' (responsável: ' || coalesce(fn_nome_usuario(s.responsavel_id), '?') || ')' else '' end,
+         null, null, null, null, null, null, null
+    from solicitacao s where s.finalizado_em is not null and s.nf_anexada_em is null and s.tipo <> 'separacao_retirada'
+  union all
+  select s.id, null, 'separacao_concluida', s.separado_em, 4, s.separado_por, fn_nome_usuario(s.separado_por),
+         'Separação concluída por ' || coalesce(fn_nome_usuario(s.separado_por), '?'), null, null, null, null, null, null, null
+    from solicitacao s where s.separado_em is not null
+  union all
+  select s.id, null, 'envio_concluido', s.nf_anexada_em, 6, s.nf_anexada_por, fn_nome_usuario(s.nf_anexada_por),
+         'NF nº ' || coalesce(s.nf_numero, '?') || ' anexada · Envio concluído por ' || coalesce(fn_nome_usuario(s.nf_anexada_por), '?'),
+         null, null, null, null, null, null, s.nf_arquivo
+    from solicitacao s where s.nf_anexada_em is not null
+  union all
+  select s.id, null, 'retirada_confirmada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Retirada confirmada por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?') || ' (técnico '
+           || coalesce((select t.nome from tecnico t where t.id = s.retirada_tecnico_id),
+                       s.retirada_tecnico_nome || ' (sem cadastro)', 'não cadastrado') || ')',
+         null, null, null, null, null, null, null
+    from solicitacao s where s.finalizado_em is not null and s.tipo = 'separacao_retirada'
+  union all
+  select s.id, null, case e.acao when 'VOLTAR_ETAPA' then 'voltou_etapa' when 'NF_SOLICITADA' then 'nf_solicitada' else 'responsavel_trocado' end, e.quando,
+         case e.acao when 'VOLTAR_ETAPA' then 7 when 'NF_SOLICITADA' then 5 else 4 end, e.usuario_id, fn_nome_usuario(e.usuario_id),
+         case when e.acao = 'NF_SOLICITADA'
+              then case when coalesce((e.depois->>'nf_solicitada')::boolean, false) then 'NF solicitada' else 'NF solicitada desmarcada' end
+                   || ', por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+              when e.acao = 'VOLTAR_ETAPA'
+              then 'Voltou para ' || case e.depois->>'status' when 'aberta' then 'Aberta' when 'em_producao' then 'Em produção'
+                                                               else coalesce(e.depois->>'status', '?') end
+                   || ', por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+                   || coalesce(' · Motivo: ' || nullif(e.depois->>'motivo', ''), '')
+              else 'Responsável: ' || coalesce(fn_nome_usuario(nullif(e.antes->>'responsavel_id', '')::uuid), '—') || ' → '
+                   || coalesce(fn_nome_usuario(nullif(e.depois->>'responsavel_id', '')::uuid), '—') || ', ao concluir a separação'
+         end,
+         null, null, null, null, null, null, null
+    from solicitacao s cross join lateral fn_eventos_solicitacao(s.id) e
+  union all
+  select s.id, null, 'cancelada', s.cancelado_em, 6, s.cancelado_por, fn_nome_usuario(s.cancelado_por),
+         'Cancelado por ' || coalesce(fn_nome_usuario(s.cancelado_por), '?'), null, null, null, null, null, null, null
+    from solicitacao s where s.cancelado_em is not null;
+revoke all on operacao_linha_tempo from public, anon, authenticated;
+grant select on operacao_linha_tempo to authenticated;
+
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','aguardando_nf','aguardando_retirada','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s))
+          and (fn_perfil()::text = 'admin' or fn_itens_faltando(s) = '[]'::jsonb)) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))
+          and (s.responsavel_id is null or s.responsavel_id = auth.uid()) and s.tipo not in ('envio_dispositivo','separacao_retirada')) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome,
+       s.finalizado_por,
+       fn_nome_usuario(s.finalizado_por) as finalizado_por_nome,
+       s.finalizado_em,
+       s.cancelado_por,
+       fn_nome_usuario(s.cancelado_por) as cancelado_por_nome,
+       s.cancelado_em,
+       s.movimentacao_id,
+       s.chamado_url,
+       s.aceito_em,
+       s.aceito_por,
+       fn_nome_usuario(s.aceito_por) as aceito_por_nome,
+       s.sla_dias,
+       s.sla_data,
+       s.unidade_id,
+       s.criado_em,
+       fn_nome_usuario(s.tecnico_id) as criado_por_nome,
+       (select m.codigo_rastreio from movimentacao m where m.id = s.movimentacao_id) as codigo_rastreio,
+       s.cliente_avulso,
+       s.tecnico_nao_cadastrado,
+       (s.responsavel_id is not null and s.responsavel_id = auth.uid()) as sou_responsavel,
+       (s.status::text in ('aberta','em_producao','aguardando_nf','aguardando_retirada') and fn_perfil()::text in ('admin','operador')) as pode_trocar_responsavel,
+       s.aceita_em_compra,
+       (s.tipo in ('envio_dispositivo','separacao_retirada') and s.status::text = 'em_producao' and fn_perfil()::text in ('admin','operador')
+          and (s.responsavel_id is null or s.responsavel_id = auth.uid())) as pode_concluir_separacao,
+       (s.tipo = 'envio_dispositivo' and s.status::text = 'aguardando_nf'
+          and coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)) as pode_concluir_envio,
+       s.nf_numero,
+       s.nf_arquivo,
+       fn_nome_usuario(s.nf_anexada_por) as nf_anexada_por_nome,
+       s.nf_anexada_em,
+       s.separado_por,
+       fn_nome_usuario(s.separado_por) as separado_por_nome,
+       s.separado_em,
+       case when s.sla_data is null or coalesce(s.separado_em, s.finalizado_em) is null then null
+            else (coalesce(s.separado_em, s.finalizado_em) at time zone 'America/Sao_Paulo')::date <= s.sla_data end as sla_cumprido,
+       s.destinatario_documento,
+       fn_pode_editar_envio(s) as pode_editar_envio,
+       (select count(*) from solicitacao_item i where i.solicitacao_id = s.id and i.separado)::int as itens_separados,
+       (select count(*) from solicitacao_item i where i.solicitacao_id = s.id)::int as itens_total,
+       (s.tipo = 'separacao_retirada' and s.status::text = 'aguardando_retirada'
+          and coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)) as pode_confirmar_retirada,
+       (s.status::text in ('em_producao','aguardando_nf','aguardando_retirada') and fn_perfil() is not null
+          and (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+               or (s.responsavel_id is not null and s.responsavel_id = auth.uid()))) as pode_voltar,
+       s.nf_solicitada, fn_nome_usuario(s.nf_solicitada_por) as nf_solicitada_por_nome, s.nf_solicitada_em,
+       (s.status::text = 'aguardando_nf' and fn_perfil() is not null
+          and (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+               or (s.responsavel_id is not null and s.responsavel_id = auth.uid()))) as pode_marcar_nf_solicitada
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+revoke execute on function public.marcar_nf_solicitada(bigint, boolean) from public, anon;
+grant execute on function public.marcar_nf_solicitada(bigint, boolean), public.fn_eventos_solicitacao(bigint),
+  public.definir_responsavel(bigint, uuid), public.voltar_etapa(bigint, text) to authenticated;
+
+-- ================================================================ atualizar_ajustes11
+-- Ajustes 11: Encerrar parcialmente. O responsável segue só com os itens marcados; ao concluir, debita só eles
+-- e a solicitação fica "Encerrada parcialmente" até alguém retomar o restante.
+-- Rode uma vez depois de atualizar_ajustes10.sql. Idempotente.
+--  - O valor novo do status (encerrada_parcial) entra antes do begin: o Postgres só usa valor novo de enum depois do commit.
+--  - solicitacao_item.atendido/atendido_em/atendido_movimentacao_id: linha já debitada em alguma entrega.
+--  - solicitacao.parcial (a entrega atual leva só os marcados) e primeira_separacao_em (SLA pela primeira separação).
+--  - solicitacao_entrega: uma linha por entrega (envio ou retirada), com a NF e o rastreio de cada uma.
+--  - concluir_separacao_parcial e retomar_restante; concluir_envio/confirmar_retirada debitam só o separado e não atendido.
+alter type status_solicitacao add value if not exists 'encerrada_parcial' before 'atendida';
+
+
+alter table public.solicitacao_item add column if not exists atendido boolean not null default false;
+alter table public.solicitacao_item add column if not exists atendido_em timestamptz;
+alter table public.solicitacao_item add column if not exists atendido_movimentacao_id bigint references public.movimentacao(id);
+alter table public.solicitacao add column if not exists parcial boolean not null default false;
+alter table public.solicitacao add column if not exists primeira_separacao_em timestamptz;
+
+-- Já atendidas: todas as linhas contam como entregues. Antigas: primeira separação = separado_em.
+update public.solicitacao_item i set atendido = true, atendido_em = s.finalizado_em, atendido_movimentacao_id = s.movimentacao_id
+  from public.solicitacao s
+ where s.id = i.solicitacao_id and s.status::text = 'atendida' and not i.atendido;
+update public.solicitacao set primeira_separacao_em = separado_em where primeira_separacao_em is null and separado_em is not null;
+
+create table if not exists public.solicitacao_entrega (
+  id              bigint generated by default as identity primary key,
+  solicitacao_id  bigint not null references public.solicitacao(id),
+  movimentacao_id bigint references public.movimentacao(id),
+  itens           integer not null,
+  total           integer not null,
+  parcial         boolean not null default false,
+  nf_numero       text,
+  nf_arquivo      text,
+  codigo_rastreio text,
+  por             uuid references public.usuario(id),
+  em              timestamptz not null default now()
+);
+create index if not exists solicitacao_entrega_sol_idx on public.solicitacao_entrega (solicitacao_id);
+create index if not exists solicitacao_entrega_mov_idx on public.solicitacao_entrega (movimentacao_id);
+alter table public.solicitacao_entrega enable row level security;
+drop policy if exists solicitacao_entrega_ler on public.solicitacao_entrega;
+create policy solicitacao_entrega_ler on public.solicitacao_entrega for select to authenticated
+  using (exists (select 1 from public.solicitacao s where s.id = solicitacao_id));
+revoke all on public.solicitacao_entrega from public, anon, authenticated;
+grant select on public.solicitacao_entrega to authenticated;
+
+-- ---------------------------------------------------------------- Cancelar: + encerrada_parcial (cancela só o restante)
+create or replace function public.fn_pode_cancelar(s solicitacao) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(s.status::text in ('aberta','em_producao','aguardando_nf','aguardando_retirada','encerrada_parcial')
+    and (fn_perfil()::text = 'admin' or (s.responsavel_id is not null and s.responsavel_id = auth.uid())), false)
+$$;
+
+create or replace function public.cancelar_solicitacao(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao;
+begin
+  select * into s from solicitacao where id = p_id for update;
+  if not found or s.status::text not in ('aberta','em_producao','aguardando_nf','aguardando_retirada','encerrada_parcial') then
+    raise exception 'Solicitação não está em andamento';
+  end if;
+  if not fn_pode_cancelar(s) then
+    raise exception 'Só o responsável ou o administrador pode cancelar.' using errcode = '42501';
+  end if;
+  update solicitacao set status = 'cancelada' where id = p_id;
+end $$;
+
+-- ---------------------------------------------------------------- Separação concluída: normal e parcial
+create or replace function public.fn_concluir_separacao(p_solicitacao bigint, p_parcial boolean, p_motivo text) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_resp integer; v_antes uuid; v_novo uuid; v_total integer; v_marc integer;
+begin
+  if fn_perfil() is null or fn_perfil()::text not in ('admin','operador') then
+    raise exception 'Só administrador, operador ou líder de estoque concluem a separação' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.tipo not in ('envio_dispositivo','separacao_retirada') then
+    raise exception 'Só envio de dispositivo e separação para retirada têm a etapa Separação concluída';
+  end if;
+  if s.status::text <> 'em_producao' then raise exception 'A solicitação não está em produção'; end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de origem (%) dá andamento a esta solicitação',
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+  if s.responsavel_id is not null and s.responsavel_id <> auth.uid() then
+    raise exception 'Só o responsável pode concluir a separação. Assuma a solicitação.' using errcode = '42501';
+  end if;
+  -- Linhas já entregues (atendido) ficam fora: valem só as pendentes.
+  select count(*), count(*) filter (where separado) into v_total, v_marc
+    from solicitacao_item where solicitacao_id = p_solicitacao and not atendido;
+  if p_parcial then
+    if v_marc = 0 then raise exception 'Marque pelo menos 1 item para encerrar parcialmente'; end if;
+    if v_marc = v_total then raise exception 'Todos os itens estão marcados: use Separação concluída'; end if;
+  elsif v_marc < v_total then
+    raise exception 'Marque todos os itens como separados antes de concluir';
+  end if;
+
+  v_antes := coalesce(s.responsavel_id, auth.uid());
+  v_novo := coalesce(fn_lider_estoque(), v_antes);
+  update solicitacao
+     set status = (case when s.tipo = 'envio_dispositivo' then 'aguardando_nf' else 'aguardando_retirada' end)::status_solicitacao,
+         separado_por = auth.uid(), separado_em = now(), responsavel_id = v_novo,
+         parcial = p_parcial, primeira_separacao_em = coalesce(primeira_separacao_em, now())
+   where id = p_solicitacao;
+  if p_parcial then
+    insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+    values (auth.uid(), 'solicitacao', p_solicitacao::text, 'SEPARACAO_PARCIAL', null,
+            jsonb_build_object('itens', v_marc, 'total', v_total, 'motivo', nullif(btrim(p_motivo), '')));
+  end if;
+  if v_novo is distinct from v_antes then
+    insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+    values (auth.uid(), 'solicitacao', p_solicitacao::text, 'RESPONSAVEL_LIDER',
+            jsonb_build_object('responsavel_id', v_antes), jsonb_build_object('responsavel_id', v_novo));
+  end if;
+end $$;
+
+create or replace function public.concluir_separacao(p_solicitacao bigint) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform fn_concluir_separacao(p_solicitacao, false, null);
+end $$;
+
+-- Segue só com os itens marcados (pelo menos 1 marcado e pelo menos 1 sem marcar, entre os não entregues).
+create or replace function public.concluir_separacao_parcial(p_solicitacao bigint, p_motivo text default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform fn_concluir_separacao(p_solicitacao, true, p_motivo);
+end $$;
+
+-- ---------------------------------------------------------------- Retomar o restante (líder, admin ou responsável)
+create or replace function public.retomar_restante(p_solicitacao bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_resp uuid;
+begin
+  if fn_perfil() is null then raise exception 'Sem permissão' using errcode = '42501'; end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text <> 'encerrada_parcial' then raise exception 'A solicitação não está encerrada parcialmente'; end if;
+  if not (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+          or (s.responsavel_id is not null and s.responsavel_id = auth.uid())) then
+    raise exception 'Só o líder de estoque, o administrador ou o responsável retoma o restante' using errcode = '42501';
+  end if;
+  -- As entregas anteriores (movimentações, NFs e rastreios) ficam em solicitacao_entrega e na auditoria.
+  v_resp := coalesce(s.separado_por, auth.uid());
+  update solicitacao set status = 'em_producao', responsavel_id = v_resp, parcial = false, movimentacao_id = null,
+                         separado_por = null, separado_em = null,
+                         nf_numero = null, nf_arquivo = null, nf_anexada_por = null, nf_anexada_em = null,
+                         nf_solicitada = false, nf_solicitada_por = null, nf_solicitada_em = null
+   where id = p_solicitacao;
+  update solicitacao_item set separado = false, separado_por = null, separado_em = null
+   where solicitacao_id = p_solicitacao and not atendido;
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'RETOMAR_RESTANTE',
+          jsonb_build_object('status', 'encerrada_parcial', 'responsavel_id', s.responsavel_id),
+          jsonb_build_object('status', 'em_producao', 'responsavel_id', v_resp));
+end $$;
+
+-- ---------------------------------------------------------------- Checklist: linha entregue não é remarcada
+create or replace function public.marcar_item_separado(p_item bigint, p_marcado boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare i solicitacao_item; s solicitacao; v_marca boolean := coalesce(p_marcado, false);
+begin
+  select * into i from solicitacao_item where id = p_item;
+  if not found then raise exception 'Item não encontrado'; end if;
+  select * into s from solicitacao where id = i.solicitacao_id for update;
+  if fn_perfil() is null or not (fn_perfil()::text = 'admin' or (s.responsavel_id is not null and s.responsavel_id = auth.uid())) then
+    raise exception 'Só o responsável marca os itens separados. Assuma a solicitação.' using errcode = '42501';
+  end if;
+  if s.status::text <> 'em_producao' then raise exception 'A separação só é marcada com a solicitação em produção'; end if;
+  if i.atendido then raise exception 'Este item já foi entregue'; end if;
+  update solicitacao_item set separado = v_marca,
+         separado_por = case when v_marca then auth.uid() end,
+         separado_em  = case when v_marca then now() end
+   where id = p_item;
+end $$;
+
+-- ---------------------------------------------------------------- atender_solicitacao: só o separado e não entregue
+create or replace function public.atender_solicitacao(p_id bigint, p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  s solicitacao; v_mov bigint; v_status text; v_qtd integer; v_itens jsonb; v_resp integer; v_un integer; v_ded jsonb; v_falta text;
+  v_obs text := coalesce(nullif(p->>'observacao',''), null);
+  v_rastreio text := nullif(btrim(p->>'codigo_rastreio'), '');
+  v_concluir boolean := coalesce(current_setting('estoque.concluir_envio', true), '') = 'on'
+                        or coalesce(current_setting('estoque.confirmar_retirada', true), '') = 'on';
+begin
+  if fn_perfil()::text not in ('admin','operador') or fn_perfil() is null then
+    raise exception 'Só administrador e operador atendem solicitações' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  -- Envio de dispositivo só encerra por concluir_envio (líder de estoque ou administrador, com NF).
+  if s.tipo = 'envio_dispositivo' and not v_concluir then
+    raise exception 'Envio de dispositivo: use Separação concluída e depois Concluir envio (líder de estoque ou administrador)';
+  end if;
+  -- Separação para retirada só encerra por confirmar_retirada (líder de estoque ou administrador).
+  if s.tipo = 'separacao_retirada' and not v_concluir then
+    raise exception 'Retirada: use Separação concluída e depois Confirmar retirada (líder de estoque ou administrador)';
+  end if;
+  if s.status::text not in ('aberta','em_producao','aguardando_nf','aguardando_retirada') then raise exception 'Solicitação já encerrada'; end if;
+  if v_concluir then
+    if s.status::text not in ('aguardando_nf','aguardando_retirada') then raise exception 'A separação ainda não foi concluída'; end if;
+  elsif s.tipo <> 'legado' and s.status::text <> 'em_producao' then
+    raise exception 'Aceite a solicitação antes de atender';
+  end if;
+  v_resp := fn_local_responsavel(s);
+  if not fn_pode_operar_local(v_resp) then
+    raise exception 'Só quem opera o estoque de % (%) dá andamento a esta solicitação',
+      case when s.tipo = 'retirar_dedicado' then 'destino' else 'origem' end,
+      coalesce((select nome from local where id = v_resp), '?') using errcode = '42501';
+  end if;
+
+  -- Só o responsável encerra. Sem responsável (antigas): quem encerra vira o responsável.
+  if v_concluir then
+    null;  -- concluir_envio: líder de estoque ou administrador
+  elsif s.responsavel_id is null then
+    update solicitacao set responsavel_id = auth.uid() where id = p_id;
+    s.responsavel_id := auth.uid();
+  elsif s.responsavel_id <> auth.uid() then
+    raise exception 'Só o responsável pode encerrar. Assuma a solicitação para encerrar.' using errcode = '42501';
+  end if;
+
+  -- Separação para retirada: todos os itens marcados no checklist.
+  if s.tipo = 'separacao_retirada' then
+    if not s.parcial and exists (select 1 from solicitacao_item where solicitacao_id = p_id and not separado and not atendido) then
+      raise exception 'Marque todos os itens como separados antes de concluir';
+    end if;
+end if;
+
+  -- Envio de dispositivo: rastreio e endereço completos para encerrar.
+  if s.tipo = 'envio_dispositivo' then
+    if v_rastreio is null then raise exception 'Informe o código de rastreio'; end if;
+    if coalesce(s.endereco_indefinido, false) then
+      update solicitacao set
+        endereco_indefinido = false,
+        envio_remetente = nullif(btrim(p->>'envio_remetente'), ''), envio_cep = nullif(btrim(p->>'envio_cep'), ''),
+        envio_rua = nullif(btrim(p->>'envio_rua'), ''), envio_numero = nullif(btrim(p->>'envio_numero'), ''),
+        envio_complemento = nullif(btrim(p->>'envio_complemento'), ''), envio_bairro = nullif(btrim(p->>'envio_bairro'), ''),
+        envio_cidade = nullif(btrim(p->>'envio_cidade'), ''), envio_uf = upper(nullif(btrim(p->>'envio_uf'), ''))
+       where id = p_id
+      returning * into s;
+    end if;
+    select string_agg(r, ', ') into v_falta from (values
+      ('remetente', s.envio_remetente), ('CEP', s.envio_cep), ('rua', s.envio_rua), ('número', s.envio_numero),
+      ('cidade', s.envio_cidade), ('UF', s.envio_uf)) as c(r, v)
+     where c.v is null;
+    if v_falta is not null then raise exception 'Preencha o endereço de entrega (%) para encerrar o envio', v_falta; end if;
+  end if;
+
+  if s.tipo = 'legado' then
+    if s.origem_id is null or s.destino_id is null then raise exception 'Pedido sem origem ou destino'; end if;
+    select jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', reservar_para_unidade_id,
+                                        'reservado_unidade_id', reservado_unidade_id,
+                                        'condicao', coalesce(p->'chips'->>(id::text),
+                                                             p->'chips'->>(produto_id::text || '|' || coalesce(reservar_para_unidade_id::text, '')),
+                                                             condicao::text, 'novo')))
+      into v_itens from solicitacao_item where solicitacao_id = p_id
+         and not atendido and (not v_concluir or separado);
+    v_mov := criar_transferencia(p || jsonb_build_object('origem_id', s.origem_id, 'destino_id', s.destino_id, 'itens', v_itens));
+
+  else
+    select coalesce(jsonb_agg(jsonb_build_object('produto_id', produto_id, 'quantidade', quantidade,
+                                        'reservar_para_unidade_id', case when s.tipo = 'retirar_dedicado' then s.unidade_id
+                                                                         else reservar_para_unidade_id end,
+                                        'condicao', coalesce(p->'chips'->>(id::text), condicao::text, 'novo'))), '[]'::jsonb)
+      into v_itens from solicitacao_item where solicitacao_id = p_id
+         and not atendido and (not v_concluir or separado);
+
+    if s.tipo = 'transferencia' then
+      for v_un in select unidade_id from solicitacao_dedicado where solicitacao_id = p_id order by unidade_id loop
+        v_ded := fn_itens_dedicado(s.origem_id, v_un);
+        if v_ded = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(v_un), (select nome from local where id = s.origem_id);
+        end if;
+        v_itens := v_itens || v_ded;
+      end loop;
+      if nullif(p->>'modo_envio','') is null then raise exception 'Informe o meio de envio'; end if;
+      v_mov := criar_transferencia(jsonb_build_object(
+        'origem_id', s.origem_id, 'destino_id', s.destino_id, 'data', p->>'data', 'modo_envio', p->>'modo_envio',
+        'codigo_rastreio', p->>'codigo_rastreio', 'prazo_chegada', p->>'prazo_chegada',
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      update movimentacao set chamado_url = s.chamado_url where id = v_mov;
+
+    elsif s.tipo = 'separacao_retirada' and s.retirada_tecnico_id is not null then
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'ENVIO_TECNICO', 'local_id', s.origem_id, 'tecnico_id', s.retirada_tecnico_id, 'modo_envio', 'tecnico',
+        'data', p->>'data', 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    elsif s.tipo = 'separacao_retirada' then
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'cliente_avulso', s.cliente_avulso,
+        'data', p->>'data', 'modo_envio', 'tecnico', 'tecnico_nao_cadastrado', true, 'tecnico_nome', s.retirada_tecnico_nome,
+        'finalidade', s.finalidade, 'chamado_url', s.chamado_url,
+        'observacao', concat_ws(E'\n', 'Retirado por: ' || coalesce(s.retirada_tecnico_nome || ' (sem cadastro)', 'técnico não cadastrado'),
+                                s.observacao, v_obs),
+        'itens', v_itens));
+
+    elsif s.tipo in ('enviar_cliente','enviar_dedicado','envio_dispositivo') then
+      if s.tipo = 'enviar_dedicado' then
+        v_itens := fn_itens_dedicado(s.origem_id, s.unidade_id);
+        if v_itens = '[]'::jsonb then
+          raise exception 'Não há mais estoque dedicado de % em %', fn_nome_unidade(s.unidade_id), (select nome from local where id = s.origem_id);
+        end if;
+      end if;
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'SAIDA_CLIENTE', 'local_id', s.origem_id, 'unidade_id', s.unidade_id, 'cliente_avulso', s.cliente_avulso,
+        'data', p->>'data',
+        'modo_envio', case when s.tipo = 'envio_dispositivo' then coalesce(nullif(p->>'modo_envio',''), 'correios') else p->>'modo_envio' end,
+        'tecnico_id', p->>'tecnico_id', 'codigo_rastreio', p->>'codigo_rastreio',
+        'finalidade', case when s.tipo = 'envio_dispositivo' then s.finalidade end,
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+
+    else  -- retirar_dedicado: o material chegou ao destino; entra como devolução já dedicada à unidade
+      perform set_config('estoque.retirar_dedicado', 'on', true);
+      v_mov := registrar_movimentacao(jsonb_build_object(
+        'tipo', 'DEVOLUCAO_CLIENTE', 'local_id', s.destino_id, 'unidade_id', s.unidade_id, 'data', p->>'data',
+        'chamado_url', s.chamado_url, 'observacao', concat_ws(E'\n', s.observacao, v_obs), 'itens', v_itens));
+      perform set_config('estoque.retirar_dedicado', '', true);
+    end if;
+  end if;
+
+  -- Marca as linhas entregues; sobrando alguma, fica encerrada parcialmente.
+  update solicitacao_item set atendido = true, atendido_em = now(), atendido_movimentacao_id = v_mov
+   where solicitacao_id = p_id and not atendido and (not v_concluir or separado);
+  get diagnostics v_qtd = row_count;
+  if v_concluir and v_qtd = 0 then raise exception 'Nenhum item separado para entregar'; end if;
+  v_status := case when exists (select 1 from solicitacao_item where solicitacao_id = p_id and not atendido)
+                   then 'encerrada_parcial' else 'atendida' end;
+  if v_concluir then
+    insert into solicitacao_entrega (solicitacao_id, movimentacao_id, itens, total, parcial, por)
+    values (p_id, v_mov, v_qtd, (select count(*) from solicitacao_item where solicitacao_id = p_id),
+            v_status = 'encerrada_parcial', auth.uid());
+  end if;
+  update solicitacao set status = v_status::status_solicitacao, movimentacao_id = v_mov, parcial = false where id = p_id;
+  return v_mov;
+end $$;
+
+-- ---------------------------------------------------------------- concluir_envio: NF e rastreio também na entrega
+create or replace function public.concluir_envio(p_solicitacao bigint, p_nf_numero text, p_nf_arquivo text,
+                                                 p_rastreio text, p_endereco jsonb default null) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  s solicitacao; v_mov bigint;
+  v_nf text := nullif(btrim(p_nf_numero), '');
+  v_arq text := nullif(btrim(p_nf_arquivo), '');
+  v_ras text := nullif(btrim(p_rastreio), '');
+begin
+  if coalesce(fn_perfil_efetivo()::text, '') not in ('admin','lider_estoque') then
+    raise exception 'Só o líder de estoque ou o administrador conclui o envio' using errcode = '42501';
+  end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.tipo <> 'envio_dispositivo' then raise exception 'Só envio de dispositivo é concluído com NF'; end if;
+  if s.status::text <> 'aguardando_nf' then raise exception 'A solicitação não está aguardando NF'; end if;
+  if v_nf is null then raise exception 'Informe o número da NF'; end if;
+  if v_ras is null then raise exception 'Informe o código de rastreio'; end if;
+  if v_arq is null or v_arq not like 'solicitacao/' || s.id || '/%'
+     or not exists (select 1 from storage.objects o where o.bucket_id = 'notas-fiscais' and o.name = v_arq) then
+    raise exception 'Anexe a NF (PDF ou imagem) antes de concluir';
+  end if;
+
+  perform set_config('estoque.concluir_envio', 'on', true);
+  v_mov := atender_solicitacao(p_solicitacao, coalesce(p_endereco, '{}'::jsonb) || jsonb_build_object('codigo_rastreio', v_ras));
+  perform set_config('estoque.concluir_envio', '', true);
+
+  update solicitacao set nf_numero = v_nf, nf_arquivo = v_arq, nf_anexada_por = auth.uid(), nf_anexada_em = now()
+   where id = p_solicitacao;
+  update movimentacao set numero_nf = v_nf, nf_arquivo = v_arq where id = v_mov;
+  update solicitacao_entrega set nf_numero = v_nf, nf_arquivo = v_arq, codigo_rastreio = v_ras where movimentacao_id = v_mov;
+  return v_mov;
+end $$;
+
+-- ---------------------------------------------------------------- voltar_etapa: limpa parcial; não volta de encerrada_parcial
+create or replace function public.voltar_etapa(p_solicitacao bigint, p_motivo text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare s solicitacao; v_para text; v_resp uuid;
+begin
+  if fn_perfil() is null then raise exception 'Sem permissão' using errcode = '42501'; end if;
+  select * into s from solicitacao where id = p_solicitacao for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status::text = 'encerrada_parcial' then raise exception 'Encerrada parcialmente: use Retomar restante'; end if;
+  if s.status::text in ('atendida','cancelada') then raise exception 'Solicitação encerrada não volta etapa'; end if;
+  if not (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+          or (s.responsavel_id is not null and s.responsavel_id = auth.uid())) then
+    raise exception 'Só o líder de estoque, o administrador ou o responsável volta a etapa' using errcode = '42501';
+  end if;
+
+  if s.status::text in ('aguardando_nf','aguardando_retirada') then
+    -- Volta para a separação: o responsável volta a ser quem separou; o checklist continua marcado.
+    -- A NF já anexada continua no Storage, mas sai da solicitação.
+    v_para := 'em_producao';
+    v_resp := coalesce(s.separado_por, s.responsavel_id);
+    update solicitacao set status = 'em_producao', responsavel_id = v_resp, separado_por = null, separado_em = null,
+                           nf_numero = null, nf_arquivo = null, nf_anexada_por = null, nf_anexada_em = null,
+                           nf_solicitada = false, nf_solicitada_por = null, nf_solicitada_em = null, parcial = false,
+                           primeira_separacao_em = case when exists (select 1 from solicitacao_item where solicitacao_id = p_solicitacao and atendido)
+                                                        then primeira_separacao_em end
+     where id = p_solicitacao;
+  elsif s.status::text = 'em_producao' then
+    -- Desfaz o aceite: sem responsável e com o checklist desmarcado.
+    v_para := 'aberta';
+    v_resp := null;
+    update solicitacao set status = 'aberta', responsavel_id = null, aceito_por = null, aceito_em = null,
+                           prazo_producao = null, aceita_em_compra = false
+     where id = p_solicitacao;
+    update solicitacao_item set separado = false, separado_por = null, separado_em = null where solicitacao_id = p_solicitacao and not atendido;
+  else
+    raise exception 'A solicitação já está na primeira etapa';
+  end if;
+
+  insert into auditoria (usuario_id, tabela, registro_id, acao, antes, depois)
+  values (auth.uid(), 'solicitacao', p_solicitacao::text, 'VOLTAR_ETAPA',
+          jsonb_build_object('status', s.status::text, 'responsavel_id', s.responsavel_id),
+          jsonb_build_object('status', v_para, 'responsavel_id', v_resp, 'motivo', nullif(btrim(p_motivo), '')));
+end $$;
+
+create or replace function public.fn_eventos_solicitacao(p_sol bigint)
+returns table (quando timestamptz, usuario_id uuid, acao text, antes jsonb, depois jsonb)
+language sql stable security definer set search_path = public as $$
+  select a.em, a.usuario_id, a.acao, a.antes, a.depois
+    from auditoria a
+   where a.tabela = 'solicitacao' and a.registro_id = p_sol::text and a.acao in ('RESPONSAVEL_LIDER','VOLTAR_ETAPA','NF_SOLICITADA','SEPARACAO_PARCIAL','RETOMAR_RESTANTE')
+$$;
+
+-- ---------------------------------------------------------------- Views (colunas novas no fim)
+create or replace view operacao_linha_tempo with (security_invoker = true) as
+  select s.id as solicitacao_id, null::bigint as movimentacao_id, 'aberta'::text as evento, s.criado_em as quando, 1 as ordem,
+         s.tecnico_id as usuario_id, fn_nome_usuario(s.tecnico_id) as usuario_nome,
+         fn_rotulo_tipo_solicitacao(s.tipo) as detalhe,
+         null::text as tipo_movimento, null::text as origem_nome, null::text as destino_nome, null::jsonb as itens, null::text as codigo_rastreio, null::text as cliente_avulso, null::text as nf_arquivo
+    from solicitacao s
+  union all
+  select s.id, null, 'em_compra', s.criado_em, 2, null, null, 'Item sem estoque: foi para compra', null, null, null, null, null, null, null
+    from solicitacao s where s.em_compra_na_criacao
+  union all
+  select s.id, null, 'aceita', s.aceito_em, 3, s.aceito_por, fn_nome_usuario(s.aceito_por),
+         'Responsável: ' || coalesce(fn_nome_usuario(s.aceito_por), '?')
+           || case when s.aceita_em_compra then ' (aceita em compra pelo admin)' else '' end, null, null, null, null, null, null, null
+    from solicitacao s where s.aceito_em is not null
+  union all
+  select s.id, null, 'responsavel_trocado', t.quando, 4, t.usuario_id, fn_nome_usuario(t.usuario_id),
+         'Responsável: ' || coalesce(fn_nome_usuario(t.antes), '—') || ' → ' || coalesce(fn_nome_usuario(t.depois), '—'),
+         null, null, null, null, null, null, null
+    from solicitacao s cross join lateral fn_trocas_responsavel(s.id) t
+  union all
+  select s.id, m.id, 'movimento', m.criado_em, 5, m.criado_por, fn_nome_usuario(m.criado_por),
+         fn_rotulo_movimento(m.tipo::text, m.tipo::text = 'TRANSFERENCIA' and m.tecnico_id is not null),
+         m.tipo::text, lo.nome, coalesce(ld.nome, (select c.nome || ' - ' || u.nome from unidade_cliente u join cliente c on c.id = u.cliente_id where u.id = m.unidade_id),
+                  m.cliente_avulso || ' (não cadastrado)'),
+         (select jsonb_agg(jsonb_build_object('produto_id', i.produto_id, 'nome', p.nome, 'condicao', i.condicao,
+                                              'quantidade', i.quantidade) order by p.nome, i.condicao)
+            from movimentacao_item i join produto p on p.id = i.produto_id where i.movimentacao_id = m.id),
+         m.codigo_rastreio, m.cliente_avulso, m.nf_arquivo
+    from movimentacao m
+    left join solicitacao s on s.movimentacao_id = m.id
+                            or s.id = (select e.solicitacao_id from solicitacao_entrega e where e.movimentacao_id = m.id)
+    left join local lo on lo.id = m.local_origem_id
+    left join local ld on ld.id = m.local_destino_id
+  union all
+  select s.id, null, 'finalizada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Finalizado por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?')
+           || case when s.responsavel_id is not null and s.finalizado_por is distinct from s.responsavel_id
+                   then ' (responsável: ' || coalesce(fn_nome_usuario(s.responsavel_id), '?') || ')' else '' end,
+         null, null, null, null, null, null, null
+    from solicitacao s where s.finalizado_em is not null and s.nf_anexada_em is null and s.tipo <> 'separacao_retirada'
+  union all
+  select s.id, null, 'separacao_concluida', s.separado_em, 4, s.separado_por, fn_nome_usuario(s.separado_por),
+         'Separação concluída por ' || coalesce(fn_nome_usuario(s.separado_por), '?'), null, null, null, null, null, null, null
+    from solicitacao s where s.separado_em is not null and not s.parcial and s.status::text <> 'encerrada_parcial'
+  union all
+  select s.id, null, 'envio_concluido', s.nf_anexada_em, 6, s.nf_anexada_por, fn_nome_usuario(s.nf_anexada_por),
+         'NF nº ' || coalesce(s.nf_numero, '?') || ' anexada · Envio concluído por ' || coalesce(fn_nome_usuario(s.nf_anexada_por), '?'),
+         null, null, null, null, null, null, s.nf_arquivo
+    from solicitacao s where s.nf_anexada_em is not null and s.status::text <> 'encerrada_parcial'
+  union all
+  select s.id, null, 'retirada_confirmada', s.finalizado_em, 6, s.finalizado_por, fn_nome_usuario(s.finalizado_por),
+         'Retirada confirmada por ' || coalesce(fn_nome_usuario(s.finalizado_por), '?') || ' (técnico '
+           || coalesce((select t.nome from tecnico t where t.id = s.retirada_tecnico_id),
+                       s.retirada_tecnico_nome || ' (sem cadastro)', 'não cadastrado') || ')',
+         null, null, null, null, null, null, null
+    from solicitacao s where s.finalizado_em is not null and s.tipo = 'separacao_retirada'
+  union all
+  select s.id, null, case e.acao when 'VOLTAR_ETAPA' then 'voltou_etapa' when 'NF_SOLICITADA' then 'nf_solicitada'
+              when 'SEPARACAO_PARCIAL' then 'separacao_parcial' when 'RETOMAR_RESTANTE' then 'restante_retomado' else 'responsavel_trocado' end, e.quando,
+         case e.acao when 'VOLTAR_ETAPA' then 7 when 'RETOMAR_RESTANTE' then 7 when 'NF_SOLICITADA' then 5 else 4 end, e.usuario_id, fn_nome_usuario(e.usuario_id),
+         case when e.acao = 'SEPARACAO_PARCIAL'
+              then 'Separação parcial concluída (' || coalesce(e.depois->>'itens', '?') || ' de ' || coalesce(e.depois->>'total', '?')
+                   || ' itens), por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+                   || coalesce(' · Motivo: ' || nullif(e.depois->>'motivo', ''), '')
+              when e.acao = 'RETOMAR_RESTANTE'
+              then 'Restante retomado, por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+              when e.acao = 'NF_SOLICITADA'
+              then case when coalesce((e.depois->>'nf_solicitada')::boolean, false) then 'NF solicitada' else 'NF solicitada desmarcada' end
+                   || ', por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+              when e.acao = 'VOLTAR_ETAPA'
+              then 'Voltou para ' || case e.depois->>'status' when 'aberta' then 'Aberta' when 'em_producao' then 'Em produção'
+                                                               else coalesce(e.depois->>'status', '?') end
+                   || ', por ' || coalesce(fn_nome_usuario(e.usuario_id), '?')
+                   || coalesce(' · Motivo: ' || nullif(e.depois->>'motivo', ''), '')
+              else 'Responsável: ' || coalesce(fn_nome_usuario(nullif(e.antes->>'responsavel_id', '')::uuid), '—') || ' → '
+                   || coalesce(fn_nome_usuario(nullif(e.depois->>'responsavel_id', '')::uuid), '—') || ', ao concluir a separação'
+         end,
+         null, null, null, null, null, null, null
+    from solicitacao s cross join lateral fn_eventos_solicitacao(s.id) e
+  union all
+  select s.id, e.movimentacao_id, 'entrega_parcial', e.em, 6, e.por, fn_nome_usuario(e.por),
+         'Entrega parcial: ' || e.itens || ' de ' || e.total || ' itens'
+           || coalesce(' · NF nº ' || e.nf_numero, '') || ', por ' || coalesce(fn_nome_usuario(e.por), '?'),
+         null, null, null, null, e.codigo_rastreio, null, e.nf_arquivo
+    from solicitacao_entrega e join solicitacao s on s.id = e.solicitacao_id where e.parcial
+  union all
+  select s.id, null, 'cancelada', s.cancelado_em, 6, s.cancelado_por, fn_nome_usuario(s.cancelado_por),
+         'Cancelado por ' || coalesce(fn_nome_usuario(s.cancelado_por), '?'), null, null, null, null, null, null, null
+    from solicitacao s where s.cancelado_em is not null;
+revoke all on operacao_linha_tempo from public, anon, authenticated;
+grant select on operacao_linha_tempo to authenticated;
+
+create or replace view solicitacao_acoes with (security_invoker = true) as
+select s.id, s.tipo, s.status::text as status,
+       case
+         when s.status::text = 'aberta' and fn_itens_faltando(s) <> '[]'::jsonb then 'em_compra'
+         when s.status::text in ('aberta','em_producao','aguardando_nf','aguardando_retirada','encerrada_parcial','cancelada') then s.status::text
+         when s.tipo in ('transferencia','legado') then
+           coalesce((select case m.status::text when 'em_transito' then 'em_transito' when 'recebido' then 'recebido'
+                                                when 'cancelado' then 'cancelada' else 'atendida' end
+                       from movimentacao m where m.id = s.movimentacao_id), 'atendida')
+         else 'atendida'
+       end as situacao,
+       (s.status::text = 'aberta' and fn_perfil()::text in ('admin','operador')
+          and fn_pode_operar_local(fn_local_responsavel(s))
+          and (fn_perfil()::text = 'admin' or fn_itens_faltando(s) = '[]'::jsonb)) as pode_aceitar,
+       ((s.status::text = 'em_producao' or (s.tipo = 'legado' and s.status::text = 'aberta'))
+          and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))
+          and (s.responsavel_id is null or s.responsavel_id = auth.uid()) and s.tipo not in ('envio_dispositivo','separacao_retirada')) as pode_atender,
+       fn_pode_cancelar(s) as pode_cancelar,
+       fn_itens_faltando(s) <> '[]'::jsonb as em_compra,
+       fn_itens_faltando(s) as itens_faltando,
+       s.responsavel_id,
+       fn_nome_usuario(s.responsavel_id) as responsavel_nome,
+       s.finalizado_por,
+       fn_nome_usuario(s.finalizado_por) as finalizado_por_nome,
+       s.finalizado_em,
+       s.cancelado_por,
+       fn_nome_usuario(s.cancelado_por) as cancelado_por_nome,
+       s.cancelado_em,
+       s.movimentacao_id,
+       s.chamado_url,
+       s.aceito_em,
+       s.aceito_por,
+       fn_nome_usuario(s.aceito_por) as aceito_por_nome,
+       s.sla_dias,
+       s.sla_data,
+       s.unidade_id,
+       s.criado_em,
+       fn_nome_usuario(s.tecnico_id) as criado_por_nome,
+       (select m.codigo_rastreio from movimentacao m where m.id = s.movimentacao_id) as codigo_rastreio,
+       s.cliente_avulso,
+       s.tecnico_nao_cadastrado,
+       (s.responsavel_id is not null and s.responsavel_id = auth.uid()) as sou_responsavel,
+       (s.status::text in ('aberta','em_producao','aguardando_nf','aguardando_retirada') and fn_perfil()::text in ('admin','operador')) as pode_trocar_responsavel,
+       s.aceita_em_compra,
+       (s.tipo in ('envio_dispositivo','separacao_retirada') and s.status::text = 'em_producao' and fn_perfil()::text in ('admin','operador')
+          and (s.responsavel_id is null or s.responsavel_id = auth.uid())) as pode_concluir_separacao,
+       (s.tipo = 'envio_dispositivo' and s.status::text = 'aguardando_nf'
+          and coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)) as pode_concluir_envio,
+       s.nf_numero,
+       s.nf_arquivo,
+       fn_nome_usuario(s.nf_anexada_por) as nf_anexada_por_nome,
+       s.nf_anexada_em,
+       s.separado_por,
+       fn_nome_usuario(s.separado_por) as separado_por_nome,
+       s.separado_em,
+       case when s.sla_data is null or coalesce(s.primeira_separacao_em, s.separado_em, s.finalizado_em) is null then null
+            else (coalesce(s.primeira_separacao_em, s.separado_em, s.finalizado_em) at time zone 'America/Sao_Paulo')::date <= s.sla_data end as sla_cumprido,
+       s.destinatario_documento,
+       fn_pode_editar_envio(s) as pode_editar_envio,
+       (select count(*) from solicitacao_item i where i.solicitacao_id = s.id and i.separado and not i.atendido)::int as itens_separados,
+       (select count(*) from solicitacao_item i where i.solicitacao_id = s.id)::int as itens_total,
+       (s.tipo = 'separacao_retirada' and s.status::text = 'aguardando_retirada'
+          and coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)) as pode_confirmar_retirada,
+       (s.status::text in ('em_producao','aguardando_nf','aguardando_retirada') and fn_perfil() is not null
+          and (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+               or (s.responsavel_id is not null and s.responsavel_id = auth.uid()))) as pode_voltar,
+       s.nf_solicitada, fn_nome_usuario(s.nf_solicitada_por) as nf_solicitada_por_nome, s.nf_solicitada_em,
+       (s.status::text = 'aguardando_nf' and fn_perfil() is not null
+          and (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+               or (s.responsavel_id is not null and s.responsavel_id = auth.uid()))) as pode_marcar_nf_solicitada,
+       (s.tipo in ('envio_dispositivo','separacao_retirada') and s.status::text = 'em_producao' and fn_perfil()::text in ('admin','operador')
+          and (s.responsavel_id is null or s.responsavel_id = auth.uid())) as pode_concluir_parcial,
+       (s.status::text = 'encerrada_parcial' and fn_perfil() is not null
+          and (coalesce(fn_perfil_efetivo()::text in ('admin','lider_estoque'), false)
+               or (s.responsavel_id is not null and s.responsavel_id = auth.uid()))) as pode_retomar_restante,
+       s.parcial,
+       (select count(*) from solicitacao_item i where i.solicitacao_id = s.id and i.atendido)::int as itens_atendidos
+  from solicitacao s;
+revoke all on solicitacao_acoes from public, anon, authenticated;
+grant select on solicitacao_acoes to authenticated;
+
+revoke execute on function public.fn_concluir_separacao(bigint, boolean, text) from public, anon, authenticated;
+revoke execute on function public.concluir_separacao_parcial(bigint, text), public.retomar_restante(bigint) from public, anon;
+grant execute on function public.concluir_separacao_parcial(bigint, text), public.retomar_restante(bigint),
+  public.concluir_separacao(bigint), public.atender_solicitacao(bigint, jsonb), public.marcar_item_separado(bigint, boolean),
+  public.concluir_envio(bigint, text, text, text, jsonb), public.voltar_etapa(bigint, text), public.fn_eventos_solicitacao(bigint),
+  public.cancelar_solicitacao(bigint), public.fn_pode_cancelar(solicitacao) to authenticated;

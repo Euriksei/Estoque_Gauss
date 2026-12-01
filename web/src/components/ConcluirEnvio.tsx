@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro, supabaseBrowser } from "@/lib/supabase/client";
 import { avisarEAtualizar } from "@/lib/etapa";
+import { mesclarEnvio, useCep } from "@/lib/cep";
 
 const BUCKET = "notas-fiscais";
 const MAX = 10 * 1024 * 1024;
@@ -22,6 +23,10 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
   const [etapa, setEtapa] = useState<"" | "enviando" | "concluindo">("");
   const [erro, setErro] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const cep = useCep((novo, anterior) => setEnd((v) => mesclarEnvio(v, novo, anterior)));
+  // O que ainda falta para concluir (o botão fica desabilitado e a dica aparece ao lado).
+  const faltaEnd = enderecoIndefinido && (["envio_remetente", "envio_cep", "envio_rua", "envio_numero", "envio_cidade", "envio_uf"] as const).some((k) => !(end[k] ?? "").trim());
+  const falta = !arquivo ? "Anexe a NF para concluir" : !numero.trim() ? "Informe o número da NF" : !rastreio.trim() ? "Informe o código de rastreio" : faltaEnd ? "Preencha o endereço de entrega" : "";
 
   function escolher(f: File | undefined | null) {
     if (!f) return;
@@ -36,6 +41,7 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
     if (!arquivo) return setErro("Anexe a NF (PDF ou imagem, até 10 MB).");
     if (!numero.trim()) return setErro("Informe o número da NF.");
     if (!rastreio.trim()) return setErro("Informe o código de rastreio.");
+    if (falta) return setErro(falta);
     setErro(""); setEtapa("enviando");
     const nomeSeguro = arquivo.name.normalize("NFD").replace(/[^\w.-]+/g, "_");
     const caminho = `solicitacao/${id}/${Date.now()}_${nomeSeguro}`;
@@ -80,20 +86,24 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
       {enderecoIndefinido && (
         <fieldset className="grid gap-2 rounded border border-amber-300 bg-amber-50 p-2 sm:grid-cols-4">
           <legend className="px-1 text-xs font-medium text-amber-800">Endereço de entrega (obrigatório)</legend>
-          {([["envio_remetente", "Remetente", "sm:col-span-2"], ["envio_cep", "CEP", ""], ["envio_uf", "UF", ""],
+          {([["envio_cep", "CEP", ""], ["envio_remetente", "Remetente", "sm:col-span-2"], ["envio_uf", "UF", ""],
             ["envio_rua", "Rua", "sm:col-span-2"], ["envio_numero", "Número", ""], ["envio_complemento", "Complemento (opcional)", ""],
             ["envio_bairro", "Bairro (opcional)", "sm:col-span-2"], ["envio_cidade", "Cidade", "sm:col-span-2"]] as const).map(([k, n, c]) => (
             <label key={k} className={`text-xs ${c}`}>{n}
+              {k === "envio_cep" && !!cep.dica && <span className={`ml-2 text-xs ${cep.buscando ? "text-slate-500" : "text-amber-700"}`} aria-live="polite">{cep.dica}</span>}
               <input className="campo" maxLength={k === "envio_uf" ? 2 : undefined} value={end[k] ?? ""}
-                onChange={(e) => setEnd({ ...end, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : e.target.value })} />
+                ref={k === "envio_numero" ? cep.numeroRef : undefined} inputMode={k === "envio_cep" ? "numeric" : undefined} placeholder={k === "envio_cep" ? "00000-000" : undefined}
+                onBlur={k === "envio_cep" ? () => void cep.consultar(end.envio_cep ?? "") : undefined}
+                onChange={(e) => setEnd({ ...end, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : k === "envio_cep" ? cep.mudou(e.target.value) : e.target.value })} />
             </label>
           ))}
         </fieldset>
       )}
       {erro && <p className="text-marca-700">{erro}</p>}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {falta && !etapa && <span className="text-xs text-slate-500">{falta}</span>}
         <button type="button" className="btn-sec" disabled={!!etapa} onClick={() => setAberto(false)}>Voltar</button>
-        <button className="btn" disabled={!!etapa}>{etapa === "enviando" ? "Enviando arquivo..." : etapa === "concluindo" ? "Concluindo..." : "Concluir envio"}</button>
+        <button className="btn" disabled={!!etapa || !!falta} title={falta || undefined}>{etapa === "enviando" ? "Enviando arquivo..." : etapa === "concluindo" ? "Concluindo..." : "Concluir envio"}</button>
       </div>
     </form>
   );

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useSucesso } from "@/lib/useSucesso";
+import { mesclarCep, useCep } from "@/lib/cep";
 import { MsgErro } from "@/components/MsgErro";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
@@ -65,9 +66,14 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   const semEstoque = (it: ItemForm) => it.produto_id !== "" && (!prod.get(it.produto_id)?.usa_chip || !!it.chip)
     && (falta.has(chaveS(it.produto_id, it.chip)) || linhasKit(it, associados).some((l) => l.on && falta.has(chaveS(l.produto_id))));
   const vaiCompra = falta.size > 0;
+  // CEP: busca no ViaCEP ao completar 8 dígitos (ou no blur) e preenche rua, bairro, cidade e UF.
+  const cep = useCep((novo, anterior) => setEnd((e) => ({ ...e, ...mesclarCep({ rua: e.rua, bairro: e.bairro, cidade: e.cidade, uf: e.uf }, novo, anterior) })));
   const campo = (k: keyof typeof end, rotulo: string, obrig: boolean, cls = "") => (
     <label className={`text-sm ${cls}`}>{rotulo}{obrig && !semEndereco && <span className="text-marca-700"> *</span>}
-      <input className="campo mt-1" value={end[k]} onChange={(e) => setEnd({ ...end, [k]: k === "uf" ? e.target.value.toUpperCase().slice(0, 2) : e.target.value })} required={obrig && !semEndereco} />
+      {k === "cep" && !!cep.dica && <span className={`ml-2 text-xs ${cep.buscando ? "text-slate-500" : "text-amber-700"}`} aria-live="polite">{cep.dica}</span>}
+      <input className="campo mt-1" value={end[k]} ref={k === "numero" ? cep.numeroRef : undefined} inputMode={k === "cep" ? "numeric" : undefined} placeholder={k === "cep" ? "00000-000" : undefined}
+        onChange={(e) => setEnd({ ...end, [k]: k === "uf" ? e.target.value.toUpperCase().slice(0, 2) : k === "cep" ? cep.mudou(e.target.value) : e.target.value })}
+        onBlur={k === "cep" ? () => void cep.consultar(end.cep) : undefined} required={obrig && !semEndereco} />
     </label>
   );
 

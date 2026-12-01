@@ -72,3 +72,39 @@ export function ConfirmarRetirada({ id, tecnicos, tecnicoId, tecnicoNome }: { id
     </form>
   );
 }
+
+// Encerrar parcialmente (concluir_separacao_parcial): segue só com os itens marcados; o restante fica pendente.
+// Habilitado com pelo menos 1 marcado e nem todos. Confirmação na tela com motivo opcional.
+export function EncerrarParcial({ id, marcados, restante, para }: { id: number; marcados: number; restante: number; para: string }) {
+  const router = useRouter();
+  const [aberto, setAberto] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const dica = marcados === 0 ? "Marque os itens que vão agora" : restante === 0 ? "Tudo marcado: use Separação concluída" : "";
+  async function encerrar() {
+    if (ocupado) return;
+    setOcupado(true); setErro("");
+    const { error } = await rpcSeguro("concluir_separacao_parcial", { p_solicitacao: id, p_motivo: motivo.trim() || null });
+    setOcupado(false);
+    if (error) return setErro(error.message);
+    setAberto(false); setMotivo("");
+    avisarEAtualizar(`Solicitação #${id} foi para ${para} (parcial: ${marcados} ${marcados === 1 ? "item" : "itens"})`, () => router.refresh());
+  }
+  const it = (n: number) => `${n} ${n === 1 ? "item" : "itens"}`;
+  if (!aberto) return (
+    <span className="inline-flex items-center gap-2">
+      {dica && <span className="text-xs text-slate-500">{dica}</span>}
+      <button type="button" className="btn-sec" disabled={!!dica} title={dica || undefined} onClick={() => setAberto(true)}>Encerrar parcialmente</button>
+    </span>
+  );
+  return (
+    <span className="animate-pop inline-flex w-full flex-wrap items-end gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2 motion-reduce:animate-none">
+      <span className="w-full text-sm text-slate-800">Seguir só com os {it(marcados)} marcados? O restante ({it(restante)}) fica pendente para um próximo envio.</span>
+      <input className="campo w-64 py-1" placeholder="Motivo (opcional)" value={motivo} onChange={(e) => setMotivo(e.target.value)} aria-label="Motivo" />
+      <button type="button" className="btn" disabled={ocupado} onClick={encerrar}>{ocupado ? "Salvando..." : "Encerrar parcialmente"}</button>
+      <button type="button" className="btn-sec" disabled={ocupado} onClick={() => { setAberto(false); setErro(""); }}>Cancelar</button>
+      {erro && <span className="w-full text-xs text-marca-700">{erro}</span>}
+    </span>
+  );
+}

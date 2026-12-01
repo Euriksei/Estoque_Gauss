@@ -21,7 +21,9 @@ type Mov = {
   movimentacao_item: { quantidade: number; condicao: string; produto: { nome: string; usa_chip: boolean } | null }[];
 };
 type Sol = { id: number; movimentacao_id: number; chamado_url: string | null; responsavel_nome: string | null; finalizado_por_nome: string | null; cancelado_por_nome: string | null; tipo?: string; situacao?: string; nf_numero?: string | null; nf_arquivo?: string | null };
-type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; pagina?: string };
+type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; situacao?: string; pagina?: string };
+// Uma linha por entrega da solicitação (a parcial tem mais de uma: cada uma com o seu movimento e a sua NF).
+type Entrega = { solicitacao_id: number; movimentacao_id: number; parcial: boolean | null; nf_numero: string | null; nf_arquivo: string | null };
 
 const POR_PAGINA = 50;
 // Selo por tipo de movimento.
@@ -91,12 +93,22 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
     if (num != null) filtros.push(`id.eq.${num}`);
   }
 
+  // Filtro "Encerrada parcialmente": os movimentos das entregas dessas solicitações.
+  let movsSituacao: number[] | null = null;
+  if (searchParams.situacao === "encerrada_parcial") {
+    const { data: sp } = await sb.from("solicitacao_acoes").select("id,movimentacao_id").eq("situacao", "encerrada_parcial").limit(500);
+    const solIds = ((sp ?? []) as { id: number; movimentacao_id: number | null }[]);
+    const { data: ent } = solIds.length ? await sb.from("solicitacao_entrega").select("movimentacao_id").in("solicitacao_id", solIds.map((x) => x.id)) : { data: [] };
+    movsSituacao = [...new Set([...((ent ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id), ...solIds.map((x) => x.movimentacao_id)].filter((x): x is number => x != null))];
+  }
+
   let consulta = sb.from("movimentacao")
     .select("id,tipo,status,data,criado_em,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,cliente_avulso,tecnico_nao_cadastrado,tecnico_nome,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))", { count: "exact" })
     .gte("criado_em", inicioSP(de)).lt("criado_em", inicioSP(somaDias(ate, 1)));
   if (searchParams.tipo) consulta = consulta.eq("tipo", searchParams.tipo);
   if (searchParams.usuario) consulta = consulta.eq("criado_por", searchParams.usuario);
   if (filtros.length) consulta = consulta.or(filtros.join(","));
+  if (movsSituacao) consulta = consulta.in("id", movsSituacao.length ? movsSituacao : [-1]);
   const [{ todos }, { data, count, error }, us] = await Promise.all([
     getLocais(usuario),
     consulta.order("criado_em", { ascending: false }).order("id", { ascending: false }).range(0, pagina * POR_PAGINA - 1),
@@ -107,10 +119,22 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
 
   // Movimentos que vieram de uma solicitação: número, chamado, responsável e quem finalizou (pela view).
   const ids = movs.map((m) => m.id);
-  const { data: sols } = ids.length
-    ? await sb.from("solicitacao_acoes").select("id,movimentacao_id,chamado_url,responsavel_nome,finalizado_por_nome,cancelado_por_nome,tipo,situacao,nf_numero,nf_arquivo").in("movimentacao_id", ids)
-    : { data: [] };
+  // Entregas parciais: cada movimento aponta para a solicitação pela solicitacao_entrega.
+  const COLS_SOL = "id,movimentacao_id,chamado_url,responsavel_nome,finalizado_por_nome,cancelado_por_nome,tipo,situacao,nf_numero,nf_arquivo";
+  const [{ data: sols }, { data: ents }] = ids.length
+    ? await Promise.all([
+      sb.from("solicitacao_acoes").select(COLS_SOL).in("movimentacao_id", ids),
+      sb.from("solicitacao_entrega").select("solicitacao_id,movimentacao_id,parcial,nf_numero,nf_arquivo").in("movimentacao_id", ids),
+    ])
+    : [{ data: [] }, { data: [] }];
+  const entregas = (ents ?? []) as Entrega[];
+  const daEntrega = new Map(entregas.map((e) => [e.movimentacao_id, e]));
+  const conhecidas = new Set(((sols ?? []) as Sol[]).map((s) => s.id));
+  const faltam = [...new Set(entregas.map((e) => e.solicitacao_id).filter((id) => !conhecidas.has(id)))];
+  const { data: outras } = faltam.length ? await sb.from("solicitacao_acoes").select(COLS_SOL).in("id", faltam) : { data: [] };
+  const porId = new Map([...((sols ?? []) as Sol[]), ...((outras ?? []) as Sol[])].map((s) => [s.id, s]));
   const daMov = new Map(((sols ?? []) as Sol[]).map((s) => [s.movimentacao_id, s]));
+  for (const e of entregas) { const s = porId.get(e.solicitacao_id); if (s) daMov.set(e.movimentacao_id, s); }
   const nome = new Map(todos.map((l) => [l.id, l.nome]));
   const tecnicoLocal = new Set(todos.filter((l) => l.tipo === "tecnico").map((l) => l.id)); // envio para o carro do técnico
   const nomeUn = (m: Mov) => m.unidade ? nomeUnidade({ id: 0, cliente_id: 0, nome: m.unidade.nome, cliente: m.unidade.cliente }) : m.cliente_avulso ? `${m.cliente_avulso} (não cadastrado)` : null;
@@ -134,7 +158,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
   return (
     <div className="space-y-3">
       <h1 className="text-xl font-bold text-marinho-900">Histórico de movimentações</h1>
-      <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""}
+      <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""} situacao={searchParams.situacao ?? ""}
         tipos={tiposFiltro} usuarios={(us.data ?? []) as { id: string; nome: string }[]} />
       <p className="text-sm text-slate-600">
         <strong>{total}</strong> {total === 1 ? "movimentação" : "movimentações"} de {de.split("-").reverse().join("/")} a {ate.split("-").reverse().join("/")}
@@ -148,6 +172,10 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
           <ul className="space-y-2">
             {doDia.map((m) => {
               const s = daMov.get(m.id);
+              const ent = daEntrega.get(m.id);
+              // NF desta entrega (na parcial, cada entrega tem a sua); sem a tabela de entregas, a da solicitação.
+              const nfArq = ent ? ent.nf_arquivo : s?.nf_arquivo;
+              const nfNum = ent ? ent.nf_numero : s?.nf_numero;
               const estornada = m.status === "cancelado";
               const chamado = s?.chamado_url ?? m.chamado_url;
               const qtd = m.movimentacao_item.reduce((t, i) => t + i.quantidade, 0);
@@ -163,6 +191,8 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                       <strong className={estornada ? "line-through" : ""}>{rota(m)}</strong>
                       {estornada && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs">estornada</span>}
                       {m.tipo === "TRANSFERENCIA" && m.status === "em_transito" && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs">{STATUS.em_transito}</span>}
+                      {ent?.parcial && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-900">Entrega parcial</span>}
+                      {s?.situacao === "encerrada_parcial" && <span className="rounded-full bg-orange-200 px-2 py-0.5 text-xs font-semibold text-orange-950">Encerrada parcialmente</span>}
                     </div>
                     <span className="text-xs text-slate-500">{hora(m.criado_em)} · por {m.criador?.nome ?? "-"}</span>
                   </div>
@@ -184,7 +214,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                   </>}
                   rodape={s?.tipo === "envio_dispositivo" && s.situacao === "atendida" ? <LinkDeclaracao id={s.id} /> : undefined}
                   corpo={<>
-                    {s?.nf_arquivo ? <p className="mt-3"><AbrirNf caminho={s.nf_arquivo} numero={s.nf_numero} /></p> : null}
+                    {nfArq ? <p className="mt-3"><AbrirNf caminho={nfArq} numero={nfNum} /></p> : null}
                     <div className="mt-3">
                       <h3 className="mb-1 font-medium text-marinho-900">Itens</h3>
                       <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-100">
