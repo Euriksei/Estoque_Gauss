@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getCatalogo, getLocais, getTecnicos, getUsuario } from "@/lib/dados";
 import { EditarSolicitacao } from "@/components/EditarSolicitacao";
-import { itensDeLinhas } from "@/components/ItensEditor";
 import type { SaldoLivre } from "@/components/SolicitacaoForm";
 import { SELECT_PEDIDO, type Pedido } from "@/lib/types";
 
@@ -34,7 +33,6 @@ export default async function Editar({ params }: { params: { id: string } }) {
     end: { remetente: s.envio_remetente ?? "", cep: s.envio_cep ?? "", rua: s.envio_rua ?? "", numero: s.envio_numero ?? "", complemento: s.envio_complemento ?? "",
       bairro: s.envio_bairro ?? "", cidade: s.envio_cidade ?? "", uf: s.envio_uf ?? "" },
     tecnico_id: s.retirada_tecnico_id ?? null, tecnico_nao_cadastrado: !!s.tecnico_nao_cadastrado, tecnico_nome: s.retirada_tecnico_nome ?? null,
-    itens: itensDeLinhas(s.solicitacao_item.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, condicao: i.condicao })), cat.produtos, cat.associados),
   };
   return (
     <div className="space-y-4">
@@ -42,7 +40,8 @@ export default async function Editar({ params }: { params: { id: string } }) {
         <h1 className="text-xl font-bold text-marinho-900">Editar solicitação #{id}</h1>
         {voltar}
       </div>
-      <EditarSolicitacao id={id} inicial={inicial} produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades}
+      <EditarSolicitacao id={id} inicial={inicial}
+        linhas={s.solicitacao_item.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, condicao: i.condicao }))} produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades}
         estoques={todos.filter((l) => l.tipo === "estoque")} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldo.data ?? []) as SaldoLivre[]} />
     </div>
   );
