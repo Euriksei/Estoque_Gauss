@@ -7,17 +7,17 @@ import { AtenderSolicitacao } from "@/components/AtenderSolicitacao";
 import { Ajuda } from "@/components/Ajuda";
 import { AJUDA } from "@/components/AjudaTextos";
 import { PedidoCard } from "@/components/PedidoCard";
-import { SecaoRetratil } from "@/components/SecaoRetratil";
-import { SoAsMinhas } from "@/components/SoAsMinhas";
+import { PainelEtapas, type Etapa } from "@/components/PainelEtapas";
+import { Recarregar } from "@/components/Recarregar";
 import { AceitarEmCompra, ResponsavelMenu } from "@/components/ResponsavelSelect";
 import { AbrirNf, ConcluirEnvio } from "@/components/ConcluirEnvio";
 import { LinkDeclaracao } from "@/components/LinkDeclaracao";
-import { ConfirmarRetirada, EncerrarParcial, VoltarEtapa } from "@/components/EtapaAcoes";
+import { ConfirmarRetirada, DefinirDestino, EncerrarParcial, VoltarEtapa } from "@/components/EtapaAcoes";
 import { AvisoEtapa } from "@/components/AvisoEtapa";
 import { CaixaNfSolicitada, SeloNfSolicitada } from "@/components/NfSolicitada";
 import { NovaSolicitacao, type SaldoLivre } from "@/components/SolicitacaoForm";
 import type { DedicadoNoLocal } from "@/components/TransferenciaForm";
-import { hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
+import { ehAgendamento, hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -44,18 +44,18 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const sb = supabaseServer();
   // Pendentes, em compra e em produção vêm todas; concluídas e canceladas, só as últimas 30 de cada (o resto está no Histórico).
   // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
-  const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
+  const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "separacao", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
   const ULTIMAS = 30;
-  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos";
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos,pode_definir_destino,origem_separacao,itens_sem_estoque,obs_estoque,obs_estoque_por_nome,obs_estoque_em,pode_editar_obs_estoque";
   const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
     getLocais(usuario), getCatalogo(),
-    solic().in("status", ["aberta", "em_producao", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
-    solic().not("status", "in", "(aberta,em_producao,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
+    solic().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
+    solic().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
     solic().eq("status", "cancelada").limit(ULTIMAS),
-    acoesQ().in("status", ["aberta", "em_producao", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
-    acoesQ().not("status", "in", "(aberta,em_producao,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
+    acoesQ().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
+    acoesQ().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
     acoesQ().eq("status", "cancelada").limit(ULTIMAS),
     sb.from("dedicados_posicao").select("unidade_id,local_id,produto_id,condicao,quantidade").eq("situacao", "em_local"),
     getTecnicos(),
@@ -65,7 +65,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const erroCarga = [pAtivas, pConcl, pCanc, aAtivas].find((r) => r.error)?.error?.message;
   const pedidos = [pAtivas, pConcl, pCanc].flatMap((r) => (r.data ?? []) as unknown as Pedido[]);
   const acao = new Map([aAtivas, aConcl, aCanc].flatMap((r) => (r.data ?? []) as unknown as AcoesPedido[]).map((a) => [a.id, a]));
-  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao", "aguardando_nf", "aguardando_retirada"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
+  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "aguardando_retirada"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
   const dedicados = (ded.data ?? []) as DedicadoNoLocal[];
   const prod = new Map(cat.produtos.map((p) => [p.id, p]));
   const nomeUn = new Map(cat.todasUnidades.map((u) => [u.id, nomeUnidade(u)]));
@@ -78,13 +78,16 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const clienteDe = (s: Pedido) => (s.unidade_id ? nomeUn.get(s.unidade_id) ?? "" : s.cliente_avulso ?? "");
   const achados = q ? pedidos.filter((s) => casa(q, s, clienteDe(s))) : pedidos;
   const grupos = [
-    { titulo: "Pendentes", sit: ["aberta", "em_compra"] },
-    { titulo: "Em produção", sit: ["em_producao"] },
-    { titulo: "Aguardando NF", sit: ["aguardando_nf"] },
-    { titulo: "Aguardando retirada", sit: ["aguardando_retirada"] },
-    { titulo: "Encerradas parcialmente", sit: ["encerrada_parcial"] },
-    { titulo: "Concluídas", sit: ["atendida", "em_transito", "recebido"] },
-    { titulo: "Canceladas", sit: ["cancelada"] },
+    // Em compra é etapa própria: a aberta com item sem saldo fica só lá e volta para Pendentes quando tudo tiver estoque.
+    { id: "pendentes", titulo: "Pendentes", sit: ["aberta"] },
+    { id: "em_compra", titulo: "Em compra", sit: ["em_compra"] },
+    { id: "em_producao", titulo: "Em produção", sit: ["em_producao"] },
+    { id: "separados", titulo: "Separados", sit: ["separado"] },
+    { id: "aguardando_nf", titulo: "Aguardando NF", sit: ["aguardando_nf"] },
+    { id: "aguardando_retirada", titulo: "Aguardando retirada", sit: ["aguardando_retirada"] },
+    { id: "encerradas_parcialmente", titulo: "Encerradas parcialmente", sit: ["encerrada_parcial"] },
+    { id: "concluidas", titulo: "Concluídas", sit: ["atendida", "em_transito", "recebido"], final: true },
+    { id: "canceladas", titulo: "Canceladas", sit: ["cancelada"], final: true },
   ];
 
   const elegiveisTodos = (elegiveis.data ?? []) as { id: string; nome: string; perfil: string }[];
@@ -109,14 +112,15 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
           const tot = totGeral - atend;
           const sep = a?.itens_separados ?? s.solicitacao_item.filter((i) => i.separado && !i.atendido).length;
           const faltaMarcar = sit === "em_producao" && sep < tot ? "Marque todos os itens" : undefined;
-          const etapaFinal = envioDisp ? "Aguardando NF" : "Aguardando retirada";
+          const etapaFinal = s.tipo === "separacao" ? "Separados" : envioDisp ? "Aguardando NF" : "Aguardando retirada";
           // Encerrar parcialmente: a entrega atual leva só os marcados, ou o restante ficou pendente.
           const parcial = sit === "encerrada_parcial" ? { modo: "encerrada" as const, texto: `${atend} de ${totGeral} itens entregues` }
             : a?.parcial && (sit === "aguardando_nf" || sit === "aguardando_retirada") ? { modo: "entrega" as const, texto: `Parcial · ${sep} de ${tot} itens` } : undefined;
           return (
             <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
-              nomeTecnico={nomeTec} faltando={a?.itens_faltando} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={sou} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
+              nomeTecnico={nomeTec} faltando={sit === "em_compra" ? a?.itens_faltando : a?.itens_sem_estoque ?? undefined} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={sou} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
               separadoPor={a?.separado_por_nome} separadoEm={a?.separado_em} parcial={parcial}
+              obsEstoque={{ texto: a?.obs_estoque ?? null, por: a?.obs_estoque_por_nome, em: a?.obs_estoque_em, podeEditar: !!a?.pode_editar_obs_estoque }}
               nf={a?.nf_arquivo || a?.nf_numero || sit === "aguardando_nf" ? <>
                 {a?.nf_arquivo ? <><AbrirNf caminho={a.nf_arquivo} numero={a.nf_numero} />{a.nf_anexada_por_nome && <p className="text-xs text-slate-600">anexada por {a.nf_anexada_por_nome}</p>}</> : a?.nf_numero ? <strong>NF {a.nf_numero}</strong> : null}
                 {sit === "aguardando_nf" && <CaixaNfSolicitada id={s.id} valor={!!a?.nf_solicitada} por={a?.nf_solicitada_por_nome} em={a?.nf_solicitada_em} podeMarcar={!!a?.pode_marcar_nf_solicitada} />}
@@ -124,7 +128,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               checklist={sit === "em_producao" ? { podeMarcar: sou || usuario.perfil === "admin" } : undefined}
               acaoCard={sit === "aguardando_nf" ? <>{<SeloNfSolicitada id={s.id} valor={!!a?.nf_solicitada} em={a?.nf_solicitada_em} podeMarcar={!!a?.pode_marcar_nf_solicitada} />}{dc && <LinkDeclaracao id={s.id} icone />}</> : undefined}
               responsavelNode={<ResponsavelMenu id={s.id} nome={a?.responsavel_nome ?? null} atual={a?.responsavel_id ?? null} eu={usuario.id} souEu={sou}
-                podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "aguardando_nf", "aguardando_retirada"].includes(sit)} usuarios={sit === "aguardando_nf" ? lideres : elegiveisTodos} />}
+                podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "aguardando_retirada"].includes(sit)} usuarios={sit === "aguardando_nf" ? lideres : elegiveisTodos} />}
               de={retirar ? cliente : s.origem_id ? nomeLocal.get(s.origem_id) ?? "?" : "?"}
               para={retirar ? (s.destino_id ? nomeLocal.get(s.destino_id) ?? "?" : "?") : s.tipo === "separacao_retirada" ? `retirada para ${cliente}` : cliente}>
               {a?.pode_aceitar && sit !== "em_compra" && <Acao fn="aceitar_solicitacao" args={{ p_id: s.id }} texto="Aceitar" etapa={`Solicitação #${s.id} foi para Em produção`} />}
@@ -134,11 +138,13 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               {a?.pode_concluir_separacao && <Acao fn="concluir_separacao" args={{ p_solicitacao: s.id }} texto="Separação concluída" bloqueado={faltaMarcar} etapa={`Solicitação #${s.id} foi para ${etapaFinal}`} />}
               {a?.pode_concluir_parcial && <EncerrarParcial id={s.id} marcados={sep} restante={tot - sep} para={etapaFinal} />}
               {a?.pode_retomar_restante && <Acao fn="retomar_restante" args={{ p_solicitacao: s.id }} texto="Retomar restante" etapa={`Solicitação #${s.id} voltou para Em produção (restante)`} />}
+              {a?.pode_definir_destino && sit === "separado" && <DefinirDestino id={s.id} tecnicos={tecnicos.filter((t) => t.ativo)} />}
+              {sit === "separado" && !a?.pode_definir_destino && <span className="text-xs text-slate-600">Aguardando o agendamento definir o destino</span>}
               {a?.pode_concluir_envio && <ConcluirEnvio id={s.id} enderecoIndefinido={!!s.endereco_indefinido} />}
               {sit === "aguardando_nf" && !a?.pode_concluir_envio && <span className="text-xs text-slate-600">Aguardando NF: só o líder de estoque ou o administrador conclui</span>}
               {a?.pode_confirmar_retirada && <ConfirmarRetirada id={s.id} tecnicos={tecnicos.filter((t) => t.ativo)} tecnicoId={s.retirada_tecnico_id ?? null} tecnicoNome={s.retirada_tecnico_nome ?? null} />}
               {sit === "aguardando_retirada" && !a?.pode_confirmar_retirada && <span className="text-xs text-slate-600">Aguardando retirada: só o líder de estoque ou o administrador confirma</span>}
-              {a?.pode_atender && !envioDisp && s.tipo !== "separacao_retirada" && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} bloqueado={s.tipo === "separacao_retirada" ? faltaMarcar : undefined} />}
+              {a?.pode_atender && !envioDisp && s.tipo !== "separacao_retirada" && s.tipo !== "separacao" && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} bloqueado={s.tipo === "separacao_retirada" ? faltaMarcar : undefined} />}
               {outroResponsavel && (
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <span className="text-xs text-slate-600">Só o responsável ({a?.responsavel_nome ?? "-"}) pode {envioDisp ? "concluir a separação" : "encerrar"}</span>
@@ -146,7 +152,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
                 </span>
               )}
               {a?.pode_cancelar && <Acao fn="cancelar_solicitacao" args={{ p_id: s.id }} texto="Cancelar solicitação" secundario confirmar="Cancelar esta solicitação?" etapa={sit === "encerrada_parcial" ? `Restante da solicitação #${s.id} cancelado` : `Solicitação #${s.id} foi para Canceladas`} />}
-              {a?.pode_voltar && <VoltarEtapa id={s.id} para={sit === "em_producao" ? "Pendentes" : "Em produção"} />}
+              {a?.pode_voltar && <VoltarEtapa id={s.id} para={sit === "em_producao" ? "Pendentes" : sit !== "separado" && a.origem_separacao ? "Separados" : "Em produção"} />}
             </PedidoCard>
           );
   };
@@ -162,15 +168,35 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
     ));
   };
 
+  // Painel de etapas: uma aberta por vez (contagens seguem o "Só as minhas" no próprio painel).
+  const souResp = (s: Pedido) => acao.get(s.id)?.responsavel_id === usuario.id;
+  const etapas: Etapa[] = grupos.map((g) => {
+    const lista = achados.filter((s) => g.sit.includes(situacao(s)));
+    return {
+      id: g.id, titulo: g.titulo, total: lista.length, minhas: lista.filter(souResp).length, final: g.final,
+      conteudo: <>
+        {g.id === "aguardando_nf" ? gruposNf(lista) : lista.map(card)}
+        {lista.length === 0 && <p className="text-sm text-slate-500">Nenhuma.</p>}
+        {g.final && lista.length >= ULTIMAS && (
+          <p className="text-xs text-slate-600">Mostrando as últimas {ULTIMAS}. <a className="text-marinho-700 underline" href="/historico?periodo=30d">Ver mais no Histórico</a></p>
+        )}
+      </>,
+    };
+  });
+  // Etapa padrão: o líder começa em Aguardando NF; os outros, na primeira etapa com itens (a última escolha fica no navegador).
+  const padrao = usuario.perfil === "lider_estoque" ? "aguardando_nf" : etapas.find((e) => !e.final && e.total > 0)?.id ?? "pendentes";
+
   return (
     <div className="space-y-5">
-      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações <Ajuda titulo="Solicitações">{AJUDA.solicitacoes}</Ajuda></h1>
-      {(usuario.perfil === "agendamento" || usuario.perfil === "admin") && (
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações <Ajuda titulo="Solicitações" paginas={AJUDA.solicitacoes} />
+        <span className="ml-auto"><Recarregar tabelas={["solicitacao", "solicitacao_item", "movimentacao"]} /></span></h1>
+      {(ehAgendamento(usuario.perfil) || usuario.perfil === "admin") && (
         <NovaSolicitacao produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldoLivre.data ?? []) as SaldoLivre[]} />
       )}
       {erroCarga && <p className="rounded border border-marca-100 bg-marca-50 p-2 text-sm text-marca-700">Não foi possível carregar tudo: {erroCarga}. Recarregue a página.</p>}
       <AvisoEtapa />
-      <SoAsMinhas total={minhas}>
+      <PainelEtapas etapas={etapas} padrao={padrao} totalMinhas={minhas} forcar={q ? etapas.find((e) => e.total > 0)?.id ?? null : null}
+        busca={<>
       <form className="flex flex-wrap items-center gap-2" role="search">
         <input name="q" defaultValue={q} placeholder="Buscar chamado, nº ou cliente" className="campo w-72" aria-label="Buscar chamado, nº ou cliente" />
         <button className="btn-sec">Buscar</button>
@@ -182,19 +208,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
           </a>
         )}
       </form>
-      {grupos.map((g) => {
-        const lista = achados.filter((s) => g.sit.includes(situacao(s)));
-        return (
-          <SecaoRetratil key={g.titulo} id={`solicitacoes-${g.titulo}`} titulo={g.titulo} total={lista.length} inicial={g.titulo === "Pendentes"} forcar={!!q && lista.length > 0}>
-            {g.titulo === "Aguardando NF" ? gruposNf(lista) : lista.map(card)}
-            {lista.length === 0 && <p className="text-sm text-slate-500">Nenhuma.</p>}
-            {(g.titulo === "Concluídas" || g.titulo === "Canceladas") && lista.length >= ULTIMAS && (
-              <p className="text-xs text-slate-600">Mostrando as últimas {ULTIMAS}. <a className="text-marinho-700 underline" href="/historico?periodo=30d">Ver mais no Histórico</a></p>
-            )}
-          </SecaoRetratil>
-        );
-      })}
-      </SoAsMinhas>
+        </>} />
     </div>
   );
 }

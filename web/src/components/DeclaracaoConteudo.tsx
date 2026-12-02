@@ -5,7 +5,7 @@ import { rpcSeguro } from "@/lib/supabase/client";
 import { mesclarEnvio, useCep } from "@/lib/cep";
 
 export type Empresa = { nome: string; endereco: string; cidade: string; uf: string; cep: string; cnpj: string };
-export type LinhaDC = { nome: string; quantidade: number; valorUnit: number | null; pesoKg: number | null };
+export type LinhaDC = { nome: string; quantidade: number; valorUnit: number | null };
 export type DestinoDC = {
   nome: string; ac: string | null; rua: string | null; numero: string | null; complemento: string | null; bairro: string | null;
   cidade: string | null; uf: string | null; cep: string | null; documento: string | null; indefinido: boolean;
@@ -13,20 +13,18 @@ export type DestinoDC = {
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const brl = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const kg = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 3 });
 const num = (t: string) => { const n = Number(t.replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
 
 // Declaração de conteúdo (layout do modelo do usuário): já preenchida com a empresa (remetente), o destino da solicitação
 // e os itens (com os periféricos do kit). Uma declaração só: a tabela cresce e, passando de uma página, continua na
 // seguinte repetindo o cabeçalho dos itens; declaração, assinatura e etiquetas vêm no fim sem quebrar no meio.
-// A barra de cima (no-print) permite ajustar valores, peso, CPF/CNPJ e cidade/data só para esta impressão.
+// A barra de cima (no-print) permite ajustar valores (opcionais), CPF/CNPJ e cidade/data só para esta impressão.
 export function DeclaracaoConteudo({ id, hw, empresa, destino, linhas, podeEditarEnvio, voltar }: {
   id: number; hw: string | null; empresa: Empresa; destino: DestinoDC; linhas: LinhaDC[]; podeEditarEnvio: boolean; voltar: string;
 }) {
   const router = useRouter();
   const hoje = new Date();
   const [valores, setValores] = useState(linhas.map((l) => (l.valorUnit != null ? brl(l.valorUnit) : "")));
-  const [pesos, setPesos] = useState(linhas.map((l) => (l.pesoKg != null ? kg(l.pesoKg) : "")));
   const [doc, setDoc] = useState(destino.documento ?? "");
   const [cidade, setCidade] = useState(empresa.cidade);
   const [data, setData] = useState(hoje.toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }));
@@ -38,14 +36,13 @@ export function DeclaracaoConteudo({ id, hw, empresa, destino, linhas, podeEdita
     return () => { document.title = antes; };
   }, [hw, id]);
 
-  const semValor = linhas.filter((_, k) => !valores[k].trim()).map((l) => l.nome);
-  const semPeso = linhas.some((_, k) => !pesos[k].trim());
   const empresaIncompleta = !empresa.nome || !empresa.endereco || !empresa.cidade || !empresa.uf || !empresa.cep || !empresa.cnpj;
   const semEndereco = destino.indefinido || !destino.rua || !destino.cidade || !destino.uf || !destino.cep;
   const [ano, mes, dia] = data.split("-");
   const totQtd = linhas.reduce((t, l) => t + l.quantidade, 0);
-  const totVal = linhas.reduce((t, l, k) => t + l.quantidade * num(valores[k]), 0);
-  const peso = linhas.reduce((t, l, k) => t + l.quantidade * num(pesos[k]), 0);
+  // Valor é opcional: o total soma só o que tem valor; sem nenhum, fica em branco.
+  const algumValor = linhas.some((_, k) => valores[k].trim());
+  const totVal = linhas.reduce((t, l, k) => t + (valores[k].trim() ? l.quantidade * num(valores[k]) : 0), 0);
   const enderecoDest = [[destino.rua, destino.numero].filter(Boolean).join(", "), destino.complemento, destino.bairro].filter(Boolean).join(" - ");
   const nomeDest = destino.ac ? `${destino.nome} - A/C: ${destino.ac}` : destino.nome;
 
@@ -64,9 +61,7 @@ export function DeclaracaoConteudo({ id, hw, empresa, destino, linhas, podeEdita
           <p className="rounded bg-amber-50 px-3 py-2 text-amber-800">O endereço de entrega é obrigatório para a declaração.
             {podeEditarEnvio ? <> <button type="button" className="underline" onClick={() => setEditarEnvio(true)}>Editar dados de envio</button></> : " Peça ao responsável para completar os dados de envio."}</p>
         )}
-        {semValor.length > 0 && <p className="rounded bg-amber-50 px-3 py-2 text-amber-800">Itens sem valor cadastrado: {semValor.join(", ")} (preencha aqui ou em Cadastros)</p>}
-        {empresaIncompleta && <p className="rounded bg-amber-50 px-3 py-2 text-amber-800">Dados da empresa incompletos (Cadastros, Dados da empresa).</p>}
-        {semPeso && <p className="rounded bg-amber-50 px-3 py-2 text-amber-800">Peso não cadastrado em algum item (preencha aqui ou em Cadastros).</p>}
+        {empresaIncompleta && <p className="rounded bg-amber-50 px-3 py-2 text-amber-800">Dados da empresa incompletos (Configurações, Dados da empresa).</p>}
         {podeEditarEnvio && !editarEnvio && !semEndereco && <button type="button" className="text-xs text-marinho-700 underline" onClick={() => setEditarEnvio(true)}>Editar dados de envio</button>}
         {editarEnvio && <EditarEnvio id={id} destino={destino} fechar={() => setEditarEnvio(false)} />}
 
@@ -78,14 +73,13 @@ export function DeclaracaoConteudo({ id, hw, empresa, destino, linhas, podeEdita
             <label className="text-xs">Data<input type="date" className="campo" value={data} onChange={(e) => setData(e.target.value)} /></label>
           </div>
           <table className="mt-2 w-full text-xs">
-            <thead><tr><th className="th">Item</th><th className="th text-right">Qtd.</th><th className="th">Valor unit. (R$)</th><th className="th">Peso unit. (kg)</th></tr></thead>
+            <thead><tr><th className="th">Item</th><th className="th text-right">Qtd.</th><th className="th">Valor unit. (R$, opcional)</th></tr></thead>
             <tbody>
               {linhas.map((l, k) => (
                 <tr key={k}>
                   <td className="td">{l.nome}</td>
                   <td className="td text-right">{l.quantidade}</td>
                   <td className="td"><input className="campo py-1" inputMode="decimal" value={valores[k]} placeholder="0,00" onChange={(e) => setValores(valores.map((v, j) => (j === k ? e.target.value : v)))} /></td>
-                  <td className="td"><input className="campo py-1" inputMode="decimal" value={pesos[k]} placeholder="0,000" onChange={(e) => setPesos(pesos.map((v, j) => (j === k ? e.target.value : v)))} /></td>
                 </tr>
               ))}
             </tbody>
@@ -123,8 +117,7 @@ export function DeclaracaoConteudo({ id, hw, empresa, destino, linhas, podeEdita
                     </tr>
                   ))}
                   {linhas.length === 0 && <tr><td colSpan={4}>Sem itens.</td></tr>}
-                  <tr><td colSpan={2} className="tot">TOTAIS</td><td className="num tot">{totQtd}</td><td className="num tot">{brl(totVal)}</td></tr>
-                  <tr><td colSpan={2} className="tot">PESO TOTAL (kg)</td><td colSpan={2} className="num">{kg(peso)} Kg</td></tr>
+                  <tr><td colSpan={2} className="tot">TOTAIS</td><td className="num tot">{totQtd}</td><td className="num tot">{algumValor ? brl(totVal) : ""}</td></tr>
                 </tbody>
               </table>
               <div className="fim">

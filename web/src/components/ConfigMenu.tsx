@@ -3,12 +3,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { VERSAO } from "@/lib/versao";
 
 // Engrenagem do topo (Configurações): abre um menu com o nome e o perfil no topo, "Mudar senha",
 // "Ver como" (só administrador de verdade) e, por último e separado, "Sair". Funciona por teclado:
 // Enter/Espaço/seta para baixo abre e foca o primeiro item, setas para cima/baixo andam entre os itens,
 // Esc fecha e devolve o foco ao botão. "Ver como" só aparece para quem é administrador de verdade.
-export function ConfigMenu({ verComo = false, quem }: { verComo?: boolean; quem: string }) {
+export function ConfigMenu({ verComo = false, config = false, quem }: { verComo?: boolean; config?: boolean; quem: string }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
   const caixa = useRef<HTMLDivElement>(null);
@@ -51,6 +52,12 @@ export function ConfigMenu({ verComo = false, quem }: { verComo?: boolean; quem:
             className="block px-3 py-2 text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none">
             Mudar senha
           </Link>
+          {config && (
+            <Link role="menuitem" href="/configuracoes" onClick={() => setAberto(false)}
+              className="block px-3 py-2 text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none">
+              Configurações
+            </Link>
+          )}
           {verComo && (
             <Link role="menuitem" href="/ver-como" onClick={() => setAberto(false)}
               className="block px-3 py-2 text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none">
@@ -61,6 +68,7 @@ export function ConfigMenu({ verComo = false, quem }: { verComo?: boolean; quem:
             onClick={async () => { setAberto(false); await supabaseBrowser().auth.signOut(); router.push("/login"); router.refresh(); }}>
             Sair
           </button>
+          <p className="px-3 pb-1 pt-1 text-right text-xs text-slate-400">v{VERSAO}</p>
         </div>
       )}
     </div>

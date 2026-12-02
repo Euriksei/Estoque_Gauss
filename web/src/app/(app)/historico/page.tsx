@@ -4,6 +4,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { getLocais, getUsuario } from "@/lib/dados";
 import { Acao } from "@/components/Acao";
 import { FiltrosHistorico } from "@/components/FiltrosHistorico";
+import { Recarregar } from "@/components/Recarregar";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { AbrirNf } from "@/components/ConcluirEnvio";
@@ -157,7 +158,8 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
 
   return (
     <div className="space-y-3">
-      <h1 className="text-xl font-bold text-marinho-900">Histórico de movimentações</h1>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Histórico de movimentações
+        <span className="ml-auto"><Recarregar tabelas={["movimentacao", "solicitacao"]} /></span></h1>
       <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""} situacao={searchParams.situacao ?? ""}
         tipos={tiposFiltro} usuarios={(us.data ?? []) as { id: string; nome: string }[]} />
       <p className="text-sm text-slate-600">

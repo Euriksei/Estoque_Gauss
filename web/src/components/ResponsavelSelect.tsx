@@ -76,7 +76,7 @@ export function AceitarEmCompra({ id }: { id: number }) {
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <span className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">Itens sem estoque: aceitar mesmo assim? (só administrador)</span>
+      <span className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">Itens sem estoque: aceitar mesmo assim? Dá para separar o que tem e usar Encerrar parcialmente.</span>
       {confirmando ? (
         <>
           <button type="button" className="btn" disabled={ocupado} onClick={aceitar}>{ocupado ? "Salvando..." : "Confirmar aceite"}</button>

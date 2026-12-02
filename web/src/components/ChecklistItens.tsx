@@ -82,7 +82,7 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
               <span className={`transition-colors duration-200 motion-reduce:transition-none ${ok && mostrarProgresso ? "text-slate-400 line-through" : l.nivel ? "text-slate-600" : ""}`}>
                 {l.nome}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
               </span>
-              {l.falta && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">faltam {l.falta.falta} · livre {l.falta.livre}</span>}
+              {l.falta && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">sem estoque · faltam {l.falta.falta} · livre {l.falta.livre}</span>}
               {entregue && <span className="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">✓ entregue</span>}
               {l.estado === "depois" && <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">fica para depois</span>}
               {l.estado === "pendente" && <span className="ml-auto rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-900">pendente</span>}

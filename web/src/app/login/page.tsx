@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { CampoSenha } from "@/components/CampoSenha";
+import { VERSAO } from "@/lib/versao";
 
 type Modo = "entrar" | "cadastro" | "esqueci";
 
@@ -101,6 +102,7 @@ export default function Login() {
             {modo === "entrar" ? "Primeiro acesso" : modo === "cadastro" ? "Já tenho conta" : "Voltar para o login"}
           </button>
         </form>
+        <p className="mt-4 text-center text-xs text-slate-400">v{VERSAO}</p>
       </div>
     </main>
   );

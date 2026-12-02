@@ -10,11 +10,11 @@ import { ConfigMenu } from "@/components/ConfigMenu";
 import { FaixaVerComo } from "@/components/VerComo";
 
 const MENU: { href: string; nome: string; perfis: Perfil[] }[] = [
-  { href: "/", nome: "Estoque", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/", nome: "Estoque", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento", "servicedesk"] },
   { href: "/movimentar", nome: "Registrar", perfis: ["admin", "operador", "lider_estoque"] },
-  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
-  { href: "/dedicados", nome: "Dedicados", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
-  { href: "/historico", nome: "Histórico", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento"] },
+  { href: "/solicitacoes", nome: "Solicitações", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento", "servicedesk"] },
+  { href: "/dedicados", nome: "Dedicados", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento", "servicedesk"] },
+  { href: "/historico", nome: "Histórico", perfis: ["admin", "operador", "lider_estoque", "consulta", "agendamento", "servicedesk"] },
   { href: "/chips", nome: "Chips", perfis: ["admin", "operador", "lider_estoque"] },
   { href: "/cadastros", nome: "Cadastros", perfis: ["admin"] },
   { href: "/usuarios", nome: "Usuários", perfis: ["admin"] },
@@ -100,7 +100,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
           {/* O nome cede espaço primeiro (trunca com reticências); o texto completo fica no title e no menu da engrenagem. */}
           <span className="ml-auto min-w-12 shrink-[100] grow basis-0 truncate text-right text-xs text-slate-300 md:grow-0 md:basis-auto" title={quem}>{quem}</span>
-          <div className="shrink-0"><ConfigMenu verComo={adminReal} quem={quem} /></div>
+          <div className="shrink-0"><ConfigMenu verComo={adminReal} config={usuario.perfil === "admin"} quem={quem} /></div>
         </div>
         <div className="h-0.5 bg-gradient-to-r from-marca-600 via-marca-500 to-transparent" />
       </header>

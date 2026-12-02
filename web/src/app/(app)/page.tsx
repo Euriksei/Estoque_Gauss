@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getUsuario, getCatalogo, getLocais, nomeUnidade } from "@/lib/dados";
 import { CHIPS } from "@/lib/types";
+import { BuscaItemEstoque } from "@/components/BuscaItemEstoque";
+import { Recarregar } from "@/components/Recarregar";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +12,7 @@ type Linha = { local_id: number; produto_id: number; condicao: string; reservado
 const ORDEM_CHIPS = ["novo", "vivo", "claro", "arqia"] as const;
 type LinhaTela = { local_id: number; produto_id: number; reservado_unidade_id: number | null; quantidade: number; chips: Record<string, number> | null };
 
-export default async function Estoque({ searchParams }: { searchParams: { local?: string; q?: string; grupo?: string; categoria?: string } }) {
+export default async function Estoque({ searchParams }: { searchParams: { local?: string; q?: string; item?: string; grupo?: string; categoria?: string } }) {
   const usuario = (await getUsuario())!;
   // O técnico não tem telas (o layout mostra o aviso).
   if ((usuario.perfil as string) === "tecnico") redirect("/");
@@ -25,6 +27,9 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
   const estoquesFixos = todos.filter((l) => l.tipo === "estoque");
   const filtroLocal = searchParams.local ? Number(searchParams.local) : null;
   const q = (searchParams.q ?? "").toLowerCase();
+  // Sugestão escolhida na busca: filtra direto pelo item (id).
+  const filtroItem = searchParams.item ? Number(searchParams.item) : null;
+  const casaItem = (pid: number, nome: string) => (filtroItem ? pid === filtroItem : q ? nome.toLowerCase().includes(q) : true);
   const filtroCat = searchParams.categoria ? Number(searchParams.categoria) : null;
   const categorias = [...new Map(produtos.filter((p) => p.categoria_id).map((p) => [p.categoria_id as number, p.categoria?.nome ?? ""])).entries()].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
   const grupoDe = (id: number) => { const l = todos.find((x) => x.id === id); return l?.tipo === "tecnico" ? `tec-${l.tecnico?.vinculo}` : "fixo"; };
@@ -37,7 +42,7 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
     .filter((s) => (filtroLocal ? s.local_id === filtroLocal : true))
     .filter((s) => (searchParams.grupo ? grupoDe(s.local_id) === searchParams.grupo : true))
     .filter((s) => (filtroCat ? nomeProduto.get(s.produto_id)?.categoria_id === filtroCat : true))
-    .filter((s) => (q ? (nomeProduto.get(s.produto_id)?.nome ?? "").toLowerCase().includes(q) : true));
+    .filter((s) => casaItem(s.produto_id, nomeProduto.get(s.produto_id)?.nome ?? ""));
 
   // Módulo com chip: uma linha por local/item/reserva, com o saldo de cada chip (inclusive os zerados) e o total.
   const agrupar = (lista: Linha[]) => {
@@ -60,7 +65,18 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
     return saida.sort((a, b) => (nomeProduto.get(a.produto_id)?.nome ?? "").localeCompare(nomeProduto.get(b.produto_id)?.nome ?? "", "pt-BR"));
   };
   // O dedicado não entra na contagem geral: a tabela principal é só o estoque livre; o dedicado tem a seção própria.
-  const linhasTela = agrupar(linhas.filter((s) => s.reservado_unidade_id === null));
+  // Item sem saldo também aparece (0, "Sem estoque"): a view só tem linha de item que já teve movimento no local,
+  // então junta com o catálogo de itens ativos (só no estoque livre e quando o filtro inclui os estoques fixos).
+  const incluiFixos = !searchParams.grupo || searchParams.grupo === "fixo";
+  const localFixo = !filtroLocal || estoquesFixos.some((l) => l.id === filtroLocal);
+  const livres = linhas.filter((s) => s.reservado_unidade_id === null);
+  const comLinha = new Set(livres.map((s) => s.produto_id));
+  const zerados: Linha[] = incluiFixos && localFixo ? produtos
+    .filter((p) => !comLinha.has(p.id))
+    .filter((p) => (filtroCat ? p.categoria_id === filtroCat : true))
+    .filter((p) => casaItem(p.id, p.nome))
+    .map((p) => ({ local_id: filtroLocal ?? estoquesFixos[0]?.id ?? 0, produto_id: p.id, condicao: "novo", reservado_unidade_id: null, quantidade: 0 })) : [];
+  const linhasTela = agrupar([...livres, ...zerados]);
   const dedicadas = agrupar(linhas.filter((s) => s.reservado_unidade_id !== null));
   const unidadesDedicadas = [...new Set(dedicadas.map((l) => l.reservado_unidade_id!))]
     .sort((a, b) => (nomeUn.get(a) ?? "").localeCompare(nomeUn.get(b) ?? "", "pt-BR"));
@@ -78,7 +94,8 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-bold text-marinho-900">{usuario.perfil === "tecnico" ? "Meu estoque" : "Estoque"}</h1>
+      <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">{usuario.perfil === "tecnico" ? "Meu estoque" : "Estoque"}
+        <span className="ml-auto"><Recarregar tabelas={["movimentacao"]} /></span></h1>
 
       {abaixo.length > 0 && (
         <div className="card border-amber-300 bg-amber-50 text-sm">
@@ -108,7 +125,7 @@ export default async function Estoque({ searchParams }: { searchParams: { local?
           <option value="">Todas as categorias</option>
           {categorias.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
         </select>
-        <input name="q" defaultValue={searchParams.q ?? ""} placeholder="Buscar item" className="campo w-60" />
+        <BuscaItemEstoque q={searchParams.q ?? ""} item={searchParams.item ?? ""} itens={produtos.map((p) => ({ id: p.id, nome: p.nome, saldo: totalLivre.get(p.id) ?? 0 }))} />
         <button className="btn-sec">Filtrar</button>
       </form>
 
@@ -153,7 +170,8 @@ function TabelaSaldo({ linhas, vazio, nomeProduto }: {
           {linhas.map((s, i) => (
             <tr key={i} className="[&>td]:border-b [&>td]:border-slate-100">
               <td className="td sticky left-0 z-10 bg-white">
-                <span className="block">{nomeProduto.get(s.produto_id)?.nome}</span>
+                <span className={`block ${s.quantidade === 0 ? "text-slate-500" : ""}`}>{nomeProduto.get(s.produto_id)?.nome}
+                  {s.quantidade === 0 && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">Sem estoque</span>}</span>
                 <span className="block text-xs text-slate-500">{nomeProduto.get(s.produto_id)?.categoria?.nome}</span>
               </td>
               {temModulo && ORDEM_CHIPS.map((c) => (
@@ -161,7 +179,7 @@ function TabelaSaldo({ linhas, vazio, nomeProduto }: {
                   {s.chips ? s.chips[c] : ""}
                 </td>
               ))}
-              <td className="td text-right font-medium">{s.quantidade}</td>
+              <td className={`td text-right font-medium ${s.quantidade === 0 ? "text-slate-400" : ""}`}>{s.quantidade}</td>
             </tr>
           ))}
           {linhas.length === 0 && vazio && <tr><td className="td text-slate-500" colSpan={colunas + 1}>{vazio}</td></tr>}

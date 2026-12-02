@@ -1,4 +1,6 @@
-export type Perfil = "admin" | "operador" | "lider_estoque" | "tecnico" | "consulta" | "agendamento";
+export type Perfil = "admin" | "operador" | "lider_estoque" | "tecnico" | "consulta" | "agendamento" | "servicedesk";
+// Agendamento ou ServiceDesk: o ServiceDesk vale como agendamento em tudo (e também define o destino da Separação).
+export const ehAgendamento = (p: string) => p === "agendamento" || p === "servicedesk";
 // Operador ou líder de estoque: o líder tem tudo do operador (e conclui o envio com a NF).
 export const ehOperador = (p: string) => p === "operador" || p === "lider_estoque";
 
@@ -69,12 +71,13 @@ export const TIPOS_PEDIDO: Record<string, string> = {
   enviar_dedicado: "Enviar dedicado",
   retirar_dedicado: "Retirar dedicado",
   legado: "Pedido antigo",
-  envio_dispositivo: "Envio de dispositivo",
-  separacao_retirada: "Separação para retirada",
+  envio_dispositivo: "Envio",
+  separacao_retirada: "Retirada",
+  separacao: "Separação",
 };
 // solicitacao_acoes.situacao (em_transito/recebido seguem a transferência gerada).
 export const SITUACOES: Record<string, string> = {
-  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", aguardando_nf: "Aguardando NF", aguardando_retirada: "Aguardando retirada", encerrada_parcial: "Encerrada parcialmente", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
+  aberta: "Pendente", em_compra: "Em compra", em_producao: "Em produção", separado: "Separados", aguardando_nf: "Aguardando NF", aguardando_retirada: "Aguardando retirada", encerrada_parcial: "Encerrada parcialmente", em_transito: "Em trânsito", recebido: "Recebido", atendida: "Atendida", cancelada: "Cancelada",
 };
 export type Pedido = {
   id: number; tipo: string; status: string; origem_id: number | null; destino_id: number | null; unidade_id: number | null;
@@ -96,7 +99,9 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   nf_anexada_por_nome?: string | null; nf_anexada_em?: string | null; separado_por_nome?: string | null; separado_em?: string | null;
   sla_cumprido?: boolean | null; pode_editar_envio?: boolean; itens_separados?: number; itens_total?: number; pode_confirmar_retirada?: boolean; pode_voltar?: boolean;
   nf_solicitada?: boolean; nf_solicitada_por_nome?: string | null; nf_solicitada_em?: string | null; pode_marcar_nf_solicitada?: boolean;
-  pode_concluir_parcial?: boolean; pode_retomar_restante?: boolean; parcial?: boolean; itens_atendidos?: number };
+  pode_concluir_parcial?: boolean; pode_retomar_restante?: boolean; parcial?: boolean; itens_atendidos?: number;
+  pode_definir_destino?: boolean; origem_separacao?: boolean; itens_sem_estoque?: ItemFaltando[] | null;
+  obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
 export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
@@ -106,8 +111,11 @@ export const PERFIS: Record<Perfil, string> = {
   lider_estoque: "Líder de estoque",
   tecnico: "Técnico",
   consulta: "Consulta",
-  agendamento: "Agendamento (consulta e pede transferência)",
+  agendamento: "Agendamento",
+  servicedesk: "ServiceDesk",
 };
+// Opções de perfil nas telas (Usuários e Ver como): o Técnico saiu (os técnicos que existem continuam funcionando).
+export const PERFIS_OPCOES: Perfil[] = (Object.keys(PERFIS) as Perfil[]).filter((p) => p !== "tecnico");
 
 export const VINCULOS: Record<Vinculo, string> = { pj: "PJ", clt: "CLT" };
 

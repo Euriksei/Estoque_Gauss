@@ -1,6 +1,7 @@
 import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ChecklistItens } from "@/components/ChecklistItens";
+import { ObsEstoque } from "@/components/ObsEstoque";
 import { hojeSP, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
@@ -8,30 +9,31 @@ const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-di
 
 // Faixa à esquerda e badge por situação.
 const FAIXA: Record<string, string> = {
-  em_compra: "border-l-yellow-400", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", encerrada_parcial: "border-l-orange-600", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
+  em_compra: "border-l-yellow-400", separado: "border-l-teal-500", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", encerrada_parcial: "border-l-orange-600", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
   recebido: "border-l-emerald-500", atendida: "border-l-emerald-500", cancelada: "border-l-red-300",
 };
 const BADGE: Record<string, string> = {
-  em_compra: "bg-yellow-100 text-yellow-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
+  em_compra: "bg-yellow-100 text-yellow-900", separado: "bg-teal-100 text-teal-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
 
 // Envio ou retirada, para reconhecer o card à primeira vista.
-const SENTIDO: Record<string, "envio" | "retirada" | "transferencia"> = {
+const SENTIDO: Record<string, "envio" | "retirada" | "separacao" | "transferencia"> = {
   envio_dispositivo: "envio", enviar_cliente: "envio", enviar_dedicado: "envio",
-  separacao_retirada: "retirada", retirar_dedicado: "retirada", transferencia: "transferencia", legado: "transferencia",
+  separacao_retirada: "retirada", separacao: "separacao", retirar_dedicado: "retirada", transferencia: "transferencia", legado: "transferencia",
 };
 function BadgeSentido({ tipo }: { tipo: string }) {
   const k = SENTIDO[tipo] ?? "transferencia";
-  const estilo = k === "envio" ? "bg-sky-600 text-white" : k === "retirada" ? "bg-orange-500 text-white" : "bg-slate-600 text-white";
+  const estilo = k === "envio" ? "bg-sky-600 text-white" : k === "retirada" ? "bg-orange-500 text-white" : k === "separacao" ? "bg-teal-600 text-white" : "bg-slate-600 text-white";
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-bold ${estilo}`}>
       <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
         {k === "envio" ? <><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7z" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>
           : k === "retirada" ? <><circle cx="9" cy="6" r="2.5" /><path d="M5 21v-6a4 4 0 0 1 8 0v6" /><path d="M15 12h6v7h-6z" /></>
+          : k === "separacao" ? <><path d="M3 8l9-4 9 4-9 4z" /><path d="M3 8v8l9 4 9-4V8" /><path d="M12 12v8" /></>
           : <><path d="M4 8h13l-3-3" /><path d="M20 16H7l3 3" /></>}
       </svg>
-      {k === "envio" ? "Envio" : k === "retirada" ? "Retirada" : "Transferência"}
+      {k === "envio" ? "Envio" : k === "retirada" ? "Retirada" : k === "separacao" ? "Separação" : "Transferência"}
     </span>
   );
 }
@@ -39,7 +41,7 @@ function BadgeSentido({ tipo }: { tipo: string }) {
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, obsEstoque, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -59,6 +61,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   // Encerrar parcialmente: "entrega" = em Aguardando NF/retirada levando só os marcados; "encerrada" = restante pendente.
   // texto = selo ("Parcial · X de Y itens" ou "X de Y itens entregues").
   parcial?: { modo: "entrega" | "encerrada"; texto: string };
+  // Obs. do estoque (solicitacao_acoes.obs_estoque*): editável por operador/líder/admin; os outros só leem.
+  obsEstoque?: { texto: string | null; por?: string | null; em?: string | null; podeEditar: boolean };
   acaoCard?: React.ReactNode; // atalho no card recolhido (ex.: ícone da declaração de conteúdo)
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
@@ -67,7 +71,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   const atrasada = situacao === "em_producao" && s.prazo_producao && new Date(s.prazo_producao) < agora;
   const nomeItem = (i: Pedido["solicitacao_item"][number]) =>
     `${i.produto?.nome ?? ""}${i.produto?.usa_chip ? ` (${i.condicao ? CHIPS[i.condicao] ?? i.condicao : "chip escolhido no envio"})` : ""}`;
-  const faltas = situacao === "em_compra" ? faltando ?? [] : [];
+  // Em compra: o que falta; Pendente/Em produção: os itens sem saldo livre (aviso "sem estoque" no checklist).
+  const faltas = ["em_compra", "aberta", "em_producao"].includes(situacao) ? faltando ?? [] : [];
   const faltaDe = (i: Pedido["solicitacao_item"][number]) =>
     faltas.find((f) => f.produto_id === i.produto_id && (f.condicao ?? null) === (i.condicao ?? null))
     ?? faltas.find((f) => f.produto_id === i.produto_id && !i.produto?.usa_chip);
@@ -121,6 +126,11 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             const tot = pend.length;
             return <span title="Itens separados" className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${feitos === tot ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{feitos}/{tot}</span>;
           })()}
+          {obsEstoque?.texto && (
+            <span title="Tem observação do estoque" className="text-slate-500">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-label="Tem observação do estoque"><path d="M4 5h16v11H9l-5 4z" /></svg>
+            </span>
+          )}
           {acaoCard}{seloSituacao}</span>
       </div>
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
@@ -165,7 +175,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           <h3 className="font-semibold text-marinho-900">Itens</h3>
           <span className="text-sm text-slate-600">{totalTxt}</span>
         </div>
-        {faltas.length > 0 && <p className="mb-1 text-xs font-medium text-yellow-800">Aguardando compra de {faltas.length} {faltas.length === 1 ? "item" : "itens"}</p>}
+        {faltas.length > 0 && <p className="mb-1 text-xs font-medium text-yellow-800">{situacao === "em_compra" ? "Aguardando compra de" : "Sem estoque:"} {faltas.length} {faltas.length === 1 ? "item" : "itens"}{situacao === "em_producao" && " (podem ficar desmarcados e seguir em Encerrar parcialmente)"}</p>}
         <ChecklistItens podeMarcar={!!checklist?.podeMarcar} mostrarProgresso={!!checklist}
           linhas={linhas.map(({ i, nivel }) => {
             const f = faltaDe(i);
@@ -223,6 +233,11 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
         )}
         {s.tipo === "separacao_retirada" && <Bloco icone="pessoa" titulo="Retirada"><p>{retira}</p></Bloco>}
         {s.observacao && <Bloco icone="nota" titulo="Observação"><p className="whitespace-pre-line">{s.observacao}</p></Bloco>}
+        {obsEstoque && (obsEstoque.podeEditar || obsEstoque.texto) && (
+          <Bloco icone="caixa" titulo="Obs. do estoque">
+            <ObsEstoque id={s.id} texto={obsEstoque.texto} por={obsEstoque.por} em={obsEstoque.em} podeEditar={obsEstoque.podeEditar} />
+          </Bloco>
+        )}
         {nf && <Bloco icone="doc" titulo="NF">{nf}</Bloco>}
       </aside>
     </div>
@@ -243,6 +258,7 @@ const ICONES: Record<string, React.ReactNode> = {
   caminhao: <><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7z" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
   nota: <><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
   doc: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></>,
+  caixa: <><path d="M3 8l9-4 9 4-9 4z" /><path d="M3 8v8l9 4 9-4V8" /><path d="M12 12v8" /></>,
 };
 function Bloco({ icone, titulo, children }: { icone: string; titulo: string; children: React.ReactNode }) {
   return (

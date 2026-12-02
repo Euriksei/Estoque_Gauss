@@ -144,13 +144,13 @@ export function ProdutosTabela({ produtos, categorias: cats }: { produtos: Produ
   );
 }
 
-// Valor unitário (R$) e peso (kg) do item: usados na Declaração de conteúdo. Aceita vírgula; vazio = sem valor.
+// Valor unitário (R$) do item, opcional: usado na Declaração de conteúdo. Aceita vírgula; vazio = sem valor.
+// O peso não aparece mais na tela (a DC não usa); o valor já gravado é mantido na edição.
 const decimal = (t: string) => { const v = t.trim().replace(/\./g, "").replace(",", "."); return v === "" || !Number.isFinite(Number(v)) ? null : Number(v); };
-function CamposDC({ valor, setValor, peso, setPeso }: { valor: string; setValor: (v: string) => void; peso: string; setPeso: (v: string) => void }) {
+function CamposDC({ valor, setValor }: { valor: string; setValor: (v: string) => void; peso?: string; setPeso?: (v: string) => void }) {
   return (
     <>
-      <label className="flex flex-col text-sm">Valor unitário (R$)<input className="campo mt-1 w-28" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
-      <label className="flex flex-col text-sm">Peso (kg)<input className="campo mt-1 w-24" inputMode="decimal" placeholder="0,000" value={peso} onChange={(e) => setPeso(e.target.value)} /></label>
+      <label className="flex flex-col text-sm">Valor unitário (R$, opcional)<input className="campo mt-1 w-28" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
     </>
   );
 }

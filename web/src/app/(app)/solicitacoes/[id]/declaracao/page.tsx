@@ -23,10 +23,10 @@ export default async function Declaracao({ params }: { params: { id: string } })
 
   const ids = [...new Set(s.solicitacao_item.map((i) => i.produto_id))];
   const [prods, un] = await Promise.all([
-    ids.length ? sb.from("produto").select("id,valor_unitario,peso_kg").in("id", ids) : Promise.resolve({ data: [] as { id: number; valor_unitario: number | null; peso_kg: number | null }[] }),
+    ids.length ? sb.from("produto").select("id,valor_unitario").in("id", ids) : Promise.resolve({ data: [] as { id: number; valor_unitario: number | null }[] }),
     s.unidade_id ? sb.from("unidade_cliente").select("nome, cliente(nome)").eq("id", s.unidade_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const p = new Map(((prods.data ?? []) as { id: number; valor_unitario: number | null; peso_kg: number | null }[]).map((x) => [x.id, x]));
+  const p = new Map(((prods.data ?? []) as { id: number; valor_unitario: number | null }[]).map((x) => [x.id, x]));
   // Entrega parcial em Aguardando NF: a declaração leva só os itens desta entrega (separados e ainda não entregues).
   const ac0 = acao.data as { situacao: string; parcial?: boolean } | null;
   const itensDC = ac0?.parcial && ac0.situacao === "aguardando_nf" ? s.solicitacao_item.filter((i) => i.separado && !i.atendido) : s.solicitacao_item;
@@ -34,7 +34,6 @@ export default async function Declaracao({ params }: { params: { id: string } })
     nome: nomeItem(i.produto?.nome, i.produto?.usa_chip, i.condicao),
     quantidade: i.quantidade,
     valorUnit: p.get(i.produto_id)?.valor_unitario != null ? Number(p.get(i.produto_id)!.valor_unitario) : null,
-    pesoKg: p.get(i.produto_id)?.peso_kg != null ? Number(p.get(i.produto_id)!.peso_kg) : null,
   }));
   const u = un.data as { nome: string; cliente: { nome: string } | null } | null;
   const nome = u ? `${u.cliente?.nome ?? ""} - ${u.nome}` : s.cliente_avulso ?? "-";

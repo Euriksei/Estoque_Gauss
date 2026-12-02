@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 import { avisarEAtualizar } from "@/lib/etapa";
+import { mesclarEnvio, useCep } from "@/lib/cep";
 import { TECNICO_NAO_CADASTRADO, VINCULOS, type Tecnico } from "@/lib/types";
 
 // Voltar etapa (voltar_etapa): confirmação na tela com motivo opcional. Fecha o modal e avisa na lista.
@@ -106,5 +107,97 @@ export function EncerrarParcial({ id, marcados, restante, para }: { id: number; 
       <button type="button" className="btn-sec" disabled={ocupado} onClick={() => { setAberto(false); setErro(""); }}>Cancelar</button>
       {erro && <span className="w-full text-xs text-marca-700">{erro}</span>}
     </span>
+  );
+}
+
+// Definir destino (definir_destino) de uma Separação em Separados: agendamento, ServiceDesk, líder ou admin.
+// Retirada: técnico (cadastrado ou não) e dia; Envio: endereço com CEP automático e CPF/CNPJ (prazo opcional).
+const VAZIO_END = { envio_remetente: "", envio_cep: "", envio_rua: "", envio_numero: "", envio_complemento: "", envio_bairro: "", envio_cidade: "", envio_uf: "", destinatario_documento: "" };
+export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico[] }) {
+  const router = useRouter();
+  const [aberto, setAberto] = useState(false);
+  const [destino, setDestino] = useState<"" | "retirada" | "envio">("");
+  const [tec, setTec] = useState<number | "">("");
+  const [nome, setNome] = useState("");
+  const [prazo, setPrazo] = useState("");
+  const [end, setEnd] = useState<Record<string, string>>(VAZIO_END);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const cep = useCep((novo, anterior) => setEnd((v) => mesclarEnvio(v, novo, anterior)));
+  const semCadastro = tec === TECNICO_NAO_CADASTRADO;
+
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault();
+    if (ocupado) return;
+    if (!destino) return setErro("Escolha Retirada ou Envio.");
+    if (destino === "retirada" && tec === "") return setErro("Informe o técnico que vai retirar (ou marque Técnico não cadastrado).");
+    if (destino === "retirada" && !prazo) return setErro("Informe o prazo da retirada.");
+    const falta = (["envio_remetente", "envio_cep", "envio_rua", "envio_numero", "envio_cidade", "envio_uf"] as const).filter((k) => !end[k].trim());
+    if (destino === "envio" && falta.length) return setErro("Preencha o endereço de envio: remetente, CEP, rua, número, cidade e UF.");
+    setOcupado(true); setErro("");
+    const endereco = Object.fromEntries(Object.entries(end).map(([k, v]) => [k, v.trim() || null]));
+    const { error } = await rpcSeguro("definir_destino", destino === "retirada"
+      ? { p_solicitacao: id, p_destino: "retirada", p_tecnico_id: semCadastro ? null : tec, p_tecnico_nome: semCadastro ? nome.trim() || null : null, p_tecnico_nao_cadastrado: semCadastro, p_prazo: prazo }
+      : { p_solicitacao: id, p_destino: "envio", p_prazo: prazo || null, p_endereco: endereco });
+    setOcupado(false);
+    if (error) return setErro(error.message);
+    setAberto(false);
+    avisarEAtualizar(`Solicitação #${id} foi para ${destino === "retirada" ? "Aguardando retirada" : "Aguardando NF"}`, () => router.refresh());
+  }
+
+  if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>Definir destino</button>;
+  const botao = (v: "retirada" | "envio", rotulo: string, dica: string) => (
+    <button type="button" aria-pressed={destino === v} onClick={() => { setDestino(v); setErro(""); }}
+      className={`flex-1 rounded-lg border-2 px-4 py-3 text-left transition-colors duration-150 motion-reduce:transition-none ${destino === v ? "border-marinho-700 bg-slate-50" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+      <span className="block text-base font-semibold text-marinho-900">{rotulo}</span>
+      <span className="block text-xs text-slate-600">{dica}</span>
+    </button>
+  );
+  const campos: [string, string, string][] = [["envio_cep", "CEP", ""], ["envio_remetente", "Remetente (quem recebe)", "sm:col-span-2"], ["envio_uf", "UF", ""],
+    ["envio_rua", "Rua", "sm:col-span-2"], ["envio_numero", "Número", ""], ["envio_complemento", "Complemento (opcional)", ""],
+    ["envio_bairro", "Bairro (opcional)", "sm:col-span-2"], ["envio_cidade", "Cidade", "sm:col-span-2"], ["destinatario_documento", "CPF/CNPJ do destinatário (opcional)", "sm:col-span-2"]];
+  return (
+    <form onSubmit={salvar} noValidate className="animate-pop w-full space-y-3 rounded-lg border border-slate-200 bg-white p-4 text-left text-sm motion-reduce:animate-none">
+      <div className="flex items-center justify-between">
+        <strong className="text-marinho-900">Definir destino</strong>
+        <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="Fechar" onClick={() => setAberto(false)}>✕</button>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        {botao("retirada", "Retirada", "Um técnico busca o material na base")}
+        {botao("envio", "Envio", "O material vai para o cliente")}
+      </div>
+      {destino === "retirada" && (
+        <div className="flex flex-wrap items-end gap-3">
+          <label>Técnico que vai retirar
+            <select className="campo mt-1 w-auto" value={tec} onChange={(e) => setTec(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">Selecione</option>
+              {tecnicos.map((t) => <option key={t.id} value={t.id}>{t.nome} ({VINCULOS[t.vinculo]})</option>)}
+              <option value={TECNICO_NAO_CADASTRADO}>Técnico não cadastrado</option>
+            </select>
+          </label>
+          {semCadastro && <label>Nome (opcional)<input className="campo mt-1 w-48" value={nome} onChange={(e) => setNome(e.target.value)} /></label>}
+          <label>Prazo da retirada<input type="date" className="campo mt-1 w-auto" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+        </div>
+      )}
+      {destino === "envio" && (
+        <div className="grid gap-2 sm:grid-cols-4">
+          {campos.map(([k, n, c]) => (
+            <label key={k} className={`text-xs ${c}`}>{n}
+              {k === "envio_cep" && !!cep.dica && <span className={`ml-2 text-xs ${cep.buscando ? "text-slate-500" : "text-amber-700"}`} aria-live="polite">{cep.dica}</span>}
+              <input className="campo" value={end[k] ?? ""} maxLength={k === "envio_uf" ? 2 : undefined}
+                ref={k === "envio_numero" ? cep.numeroRef : undefined} inputMode={k === "envio_cep" || k === "destinatario_documento" ? "numeric" : undefined} placeholder={k === "envio_cep" ? "00000-000" : undefined}
+                onBlur={k === "envio_cep" ? () => void cep.consultar(end.envio_cep) : undefined}
+                onChange={(e) => setEnd({ ...end, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : k === "envio_cep" ? cep.mudou(e.target.value) : e.target.value })} />
+            </label>
+          ))}
+          <label className="text-xs sm:col-span-2">Prazo do envio (opcional)<input type="date" className="campo" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+        </div>
+      )}
+      {erro && <p className="text-marca-700">{erro}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-sec" disabled={ocupado} onClick={() => setAberto(false)}>Voltar</button>
+        <button className="btn" disabled={ocupado || !destino}>{ocupado ? "Salvando..." : "Salvar destino"}</button>
+      </div>
+    </form>
   );
 }

@@ -1100,8 +1100,8 @@ select 'criada em compra: ' || em_compra_na_criacao from solicitacao where id = 
 select 'view: ' || situacao || ' em_compra=' || em_compra || ' pode_aceitar=' || pode_aceitar || ' falta=' || (itens_faltando->0->>'nome') || ':' || (itens_faltando->0->>'falta')
        || ' linhas=' || jsonb_array_length(itens_faltando) from solicitacao_acoes where id = :c27;
 \set ON_ERROR_STOP off
-\echo '--- operador aceita sem saldo (deve falhar; o admin pode, cenário 34)'
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\echo '--- agendamento aceita sem saldo (deve falhar; operador, líder e admin podem, cenário 34)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
 select aceitar_solicitacao(:c27);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 \set ON_ERROR_STOP on
@@ -1305,17 +1305,14 @@ set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 select t_encerrar_envio(:v34, jsonb_build_object('codigo_rastreio','BR34b','envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null as encerrou;
 select 'sem responsável encerrada por Op NL: ' || status || ' responsável=' || fn_nome_usuario(responsavel_id) from solicitacao where id = :v34;
-\echo '--- em compra: operador aceita (deve falhar), admin aceita (ok)'
+\echo '--- em compra: operador aceita (ok, ajustes 12)'
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
 select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',99999)))) as c34 \gset
-\set ON_ERROR_STOP off
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'operador vê pode_aceitar em compra: ' || pode_aceitar || ' situacao=' || situacao from solicitacao_acoes where id = :c34;
 select aceitar_solicitacao(:c34);
-\set ON_ERROR_STOP on
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
-select 'admin vê pode_aceitar em compra: ' || pode_aceitar || ' situacao=' || situacao from solicitacao_acoes where id = :c34;
-select aceitar_solicitacao(:c34);
 select 'aceita em compra: ' || status || ' flag=' || aceita_em_compra || ' auditoria=' || (select count(*) from auditoria where tabela='solicitacao' and registro_id = :c34::text and acao = 'ACEITA_EM_COMPRA')
        || ' trajeto=' || (select detalhe from operacao_linha_tempo where solicitacao_id = :c34 and evento = 'aceita')
   from solicitacao where id = :c34;
@@ -1671,3 +1668,137 @@ reset role;
 select 'cancelada: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :bw40)
   from solicitacao s where s.id = :w40;
 set role authenticated;
+
+\echo '--- 41. Ajustes 12: tipo Separação (Separados e definir destino), perfil ServiceDesk'
+reset role;
+insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f4','sd@x','{"nome":"SD Teste"}');
+update usuario set ativo=true, perfil='servicedesk' where email='sd@x';
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f4',false) \gset
+select 'servicedesk: perfil regras=' || fn_perfil()::text || ' efetivo=' || fn_perfil_efetivo()::text;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select definir_visualizacao(jsonb_build_object('perfil','servicedesk','local_id',:n23));
+select 'ver como: ' || perfil from minha_visualizacao;
+select definir_visualizacao(jsonb_build_object('perfil','admin'));
+
+\echo '--- Separação -> retirada'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as a41 \gset
+select 'criada: ' || tipo || ' ' || fn_rotulo_tipo_solicitacao(tipo) || ' origem_separacao=' || origem_separacao
+       || ' endereço=' || coalesce(envio_cep, '-') || ' técnico=' || coalesce(retirada_tecnico_id::text, '-') from solicitacao where id = :a41;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:a41);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :a41;
+\set ON_ERROR_STOP off
+\echo '--- atender direto uma Separação (deve falhar)'
+select atender_solicitacao(:a41, '{}'::jsonb);
+\set ON_ERROR_STOP on
+reset role;
+select coalesce(sum(delta),0) as b41 from efeito_estoque where local_id = :n23 and produto_id = :b26 \gset
+select coalesce(sum(delta),0) as ze41 from efeito_estoque where local_id = :zel23 and produto_id = :b26 \gset
+set role authenticated;
+select concluir_separacao(:a41);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select 'separado: ' || situacao || ' responsável=' || responsavel_nome || ' pode_definir(líder)=' || pode_definir_destino || ' sla=' || coalesce(sla_cumprido::text, '-')
+  from solicitacao_acoes where id = :a41;
+select voltar_etapa(:a41);
+select 'voltou: ' || status from solicitacao where id = :a41;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select concluir_separacao(:a41);
+reset role;
+select 'sem débito: ' || (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :b41;
+set role authenticated;
+\set ON_ERROR_STOP off
+\echo '--- operador define o destino (deve falhar)'
+select definir_destino(:a41, 'retirada', :ze23, null, false, :'hoje26'::date);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\echo '--- retirada sem técnico (deve falhar)'
+select definir_destino(:a41, 'retirada', null, null, false, :'hoje26'::date);
+\echo '--- retirada sem prazo (deve falhar)'
+select definir_destino(:a41, 'retirada', :ze23);
+\set ON_ERROR_STOP on
+select definir_destino(:a41, 'retirada', :ze23, null, false, :'hoje26'::date);
+select 'destino retirada: ' || tipo || ' ' || status || ' prazo=' || (prazo = :'hoje26'::date) from solicitacao where id = :a41;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select confirmar_retirada(:a41) is not null;
+reset role;
+select 'retirada confirmada: ' || s.status || ' Ze +' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :zel23 and produto_id = :b26) - :ze41)
+  from solicitacao s where s.id = :a41;
+set role authenticated;
+select 'evento: ' || detalhe from operacao_linha_tempo where solicitacao_id = :a41 and evento = 'destino_definido';
+
+\echo '--- Separação -> envio (ServiceDesk), voltar para Separados e definir de novo'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as b41s \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:b41s);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :b41s;
+select concluir_separacao(:b41s);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f4',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- envio sem endereço (deve falhar)'
+select definir_destino(:b41s, 'envio');
+\set ON_ERROR_STOP on
+select definir_destino(:b41s, 'envio', p_endereco => jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A',
+  'envio_numero','1','envio_cidade','Nova Lima','envio_uf','mg','destinatario_documento','123.456.789-00'));
+select 'destino envio: ' || tipo || ' ' || status || ' uf=' || envio_uf || ' doc=' || destinatario_documento from solicitacao where id = :b41s;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select voltar_etapa(:b41s, 'cliente vai retirar? confirmar');
+select 'voltou: ' || tipo || ' ' || status || ' responsável=' || fn_nome_usuario(responsavel_id) from solicitacao where id = :b41s;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f4',false) \gset
+select definir_destino(:b41s, 'envio', p_endereco => jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A',
+  'envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG'));
+reset role;
+select coalesce(sum(delta),0) as bb41 from efeito_estoque where local_id = :n23 and produto_id = :b26 \gset
+insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :b41s || '/nf.pdf');
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select concluir_envio(:b41s, 'NF-41', 'solicitacao/' || :b41s || '/nf.pdf', 'BR41') is not null;
+reset role;
+select 'envio concluído: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :bb41)
+  from solicitacao s where s.id = :b41s;
+set role authenticated;
+select 'trajeto: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :b41s;
+
+\echo '--- 42. Ajustes 13: Realtime (publicação supabase_realtime; sem ela o arquivo não faz nada)'
+reset role;
+\ir ../atualizar_ajustes13.sql
+select 'sem publicação: ' || count(*) from pg_publication where pubname = 'supabase_realtime';
+create publication supabase_realtime;
+\ir ../atualizar_ajustes13.sql
+\ir ../atualizar_ajustes13.sql
+select 'realtime: ' || string_agg(tablename, ',' order by tablename) from pg_publication_tables where pubname = 'supabase_realtime';
+drop publication supabase_realtime;
+set role authenticated;
+
+\echo '--- 43. Ajustes 14: observação do estoque'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as o43 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- obs em aberta (deve falhar)'
+select salvar_obs_estoque(:o43, 'cedo');
+\set ON_ERROR_STOP on
+select aceitar_solicitacao(:o43);
+select salvar_obs_estoque(:o43, '  Buzzer com caixa amassada  ');
+select 'obs: ' || obs_estoque || ' por=' || obs_estoque_por_nome || ' em=' || (obs_estoque_em is not null) || ' pode=' || pode_editar_obs_estoque
+  from solicitacao_acoes where id = :o43;
+\set ON_ERROR_STOP off
+\echo '--- obs com mais de 1000 caracteres (deve falhar)'
+select salvar_obs_estoque(:o43, repeat('x', 1001));
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\echo '--- agendamento salva obs (deve falhar)'
+select salvar_obs_estoque(:o43, 'agenda');
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select salvar_obs_estoque(:o43, '');
+select 'limpa: ' || coalesce(obs_estoque, '-') || ' por=' || coalesce(obs_estoque_por_nome, '-') from solicitacao_acoes where id = :o43;
+select salvar_obs_estoque(:o43, 'Separado sem a capa');
+select 'trajeto obs: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :o43 and evento = 'obs_estoque';
+\set ON_ERROR_STOP off
+\echo '--- obs em atendida (deve falhar)'
+select salvar_obs_estoque(:a41, 'depois');
+\set ON_ERROR_STOP on

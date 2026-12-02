@@ -33,8 +33,10 @@ const EV: Record<string, { cor: string; icone: string; titulo: string }> = {
   entrega_parcial: { cor: "bg-orange-500", icone: "✉", titulo: "Entrega parcial" },
   restante_retomado: { cor: "bg-sky-500", icone: "↻", titulo: "Restante retomado" },
   nf_solicitada: { cor: "bg-violet-400", icone: "✎", titulo: "NF solicitada" },
+  destino_definido: { cor: "bg-teal-600", icone: "➜", titulo: "Destino definido" },
+  obs_estoque: { cor: "bg-slate-500", icone: "✎", titulo: "Obs. do estoque" },
 };
-const SENTIDO = (tipo: string) => ["envio_dispositivo", "enviar_cliente", "enviar_dedicado"].includes(tipo) ? "Envio" : ["separacao_retirada", "retirar_dedicado"].includes(tipo) ? "Retirada" : "Transferência";
+const SENTIDO = (tipo: string) => ["envio_dispositivo", "enviar_cliente", "enviar_dedicado"].includes(tipo) ? "Envio" : ["separacao_retirada", "retirar_dedicado"].includes(tipo) ? "Retirada" : tipo === "separacao" ? "Separação" : "Transferência";
 
 // Botão "Ver trajeto": abre o painel lateral (tela cheia no celular) com a linha do tempo da operação.
 export function TrajetoBotao({ solicitacaoId, movimentacaoId, cliente, rotulo = "Ver trajeto" }: { solicitacaoId?: number | null; movimentacaoId: number; cliente?: string | null; rotulo?: string }) {

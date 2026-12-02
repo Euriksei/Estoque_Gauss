@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { PERFIS, VINCULOS, ehOperador, type Perfil, type Tecnico } from "@/lib/types";
+import { PERFIS, PERFIS_OPCOES, VINCULOS, ehAgendamento, ehOperador, type Perfil, type Tecnico } from "@/lib/types";
 
 // Aplica (ou desfaz, com perfil null) o "Ver como" e recarrega o app com os menus e telas do perfil efetivo.
 async function aplicar(router: ReturnType<typeof useRouter>, p: { perfil: Perfil | null; local_id?: number | null; tecnico_id?: number | null }) {
@@ -13,7 +13,7 @@ async function aplicar(router: ReturnType<typeof useRouter>, p: { perfil: Perfil
   return "";
 }
 
-// Formulário do administrador: perfil, estoque fixo (operador, agendamento, consulta) e técnico (perfil Técnico).
+// Formulário do administrador: perfil e estoque fixo (operador, agendamento/ServiceDesk, consulta). O Técnico saiu das opções.
 export function VerComoForm({ estoques, tecnicos, atual }: {
   estoques: { id: number; nome: string }[]; tecnicos: (Tecnico & { carro: string })[];
   atual: { perfil: Perfil; local_id: number | null; tecnico_id: number | null };
@@ -24,7 +24,7 @@ export function VerComoForm({ estoques, tecnicos, atual }: {
   const [tecnico, setTecnico] = useState<number | "">(atual.tecnico_id ?? "");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const pedeLocal = ehOperador(perfil) || perfil === "agendamento" || perfil === "consulta";
+  const pedeLocal = ehOperador(perfil) || ehAgendamento(perfil) || perfil === "consulta";
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
@@ -39,7 +39,8 @@ export function VerComoForm({ estoques, tecnicos, atual }: {
     <form onSubmit={enviar} className="card max-w-xl space-y-3">
       <label className="block text-sm">Perfil
         <select className="campo mt-1" value={perfil} onChange={(e) => setPerfil(e.target.value as Perfil)}>
-          {(Object.keys(PERFIS) as Perfil[]).map((p) => <option key={p} value={p}>{PERFIS[p]}</option>)}
+          {PERFIS_OPCOES.map((p) => <option key={p} value={p}>{PERFIS[p]}</option>)}
+          {!PERFIS_OPCOES.includes(perfil) && <option value={perfil}>{PERFIS[perfil]}</option>}
         </select>
       </label>
       {pedeLocal && (

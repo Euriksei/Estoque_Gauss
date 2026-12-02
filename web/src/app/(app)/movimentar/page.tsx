@@ -11,7 +11,7 @@ export default async function Movimentar() {
   const usuario = (await getUsuario())!;
   // O técnico não tem telas (o layout mostra o aviso).
   if ((usuario.perfil as string) === "tecnico") redirect("/");
-  if (usuario.perfil === "consulta" || usuario.perfil === "agendamento") return <p className="text-sm">Seu perfil não registra movimentações.</p>;
+  if (usuario.perfil === "consulta" || usuario.perfil === "agendamento" || usuario.perfil === "servicedesk") return <p className="text-sm">Seu perfil não registra movimentações.</p>;
   const sb = supabaseServer();
   const [{ operaveis }, cat, tecnicos, { data: saldoBruto }] = await Promise.all([getLocais(usuario), getCatalogo(), getTecnicos(), sb.from("saldo").select("*")]);
   // Saldo dos locais que o usuário movimenta: a tela mostra o disponível nas saídas (o banco continua barrando o que faltar).

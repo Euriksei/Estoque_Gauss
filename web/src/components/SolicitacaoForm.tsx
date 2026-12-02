@@ -10,8 +10,9 @@ import { ItensEditor, itemVazio, itensParaRpc, kitPendente, linhasKit } from "@/
 import { CHIPS, CLIENTE_NOVO, nomeTecnicoSemCadastro, OPCAO_CLIENTE_NOVO, TECNICO_NAO_CADASTRADO, VINCULOS, hojeSP, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
 
 const TIPOS = {
-  envio_dispositivo: "Envio de dispositivo",
-  separacao_retirada: "Separação para retirada",
+  envio_dispositivo: "Envio",
+  separacao_retirada: "Retirada",
+  separacao: "Separação",
 } as const;
 type Tipo = keyof typeof TIPOS;
 const FINALIDADES: Record<string, string> = { mobilizacao: "Mobilização", manutencao: "Manutenção" };
@@ -20,7 +21,8 @@ const dataBR = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
 
 // Nova solicitação (agendamento e administrador), sempre do estoque livre:
 //  - Envio de dispositivo: os itens saem para o cliente/unidade (com os dados de envio, ou "endereço ainda não definido");
-//  - Separação para retirada: um técnico (cadastrado ou não) retira os itens no estoque.
+//  - Retirada: um técnico (cadastrado ou não) retira os itens no estoque;
+//  - Separação: ainda não se sabe se vai ser envio ou retirada; o destino é definido depois da separação.
 // "Enviar" abre o resumo com o SLA; "Confirmar" grava.
 export type SaldoLivre = { local_id: number; produto_id: number; condicao: string; quantidade: number };
 
@@ -52,6 +54,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     .map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, condicao: i.condicao ?? "novo" }));
   const total = () => linhas().reduce((s, l) => s + l.quantidade, 0);
   const envio = tipo === "envio_dispositivo";
+  const separacao = tipo === "separacao";
 
   // Item completo: escolhido, quantidade > 0, chip (se usa chip) e kit do tablet escolhido.
   const itemValido = (it: ItemForm) => it.produto_id !== "" && it.quantidade > 0
@@ -82,6 +85,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     const base = { tipo, origem_id: origem, ...cli, finalidade, chamado_url: chamado.trim(), observacao: obs, prazo, itens: linhas() };
     if (envio) return { ...base, endereco_indefinido: semEndereco, envio_remetente: end.remetente, envio_cep: end.cep, envio_rua: end.rua, envio_numero: end.numero,
       envio_complemento: end.complemento, envio_bairro: end.bairro, envio_cidade: end.cidade, envio_uf: end.uf, destinatario_documento: documento.trim() || null };
+    if (separacao) return base; // sem endereço e sem técnico
     return tecnico === SEM_CADASTRO ? { ...base, tecnico_nao_cadastrado: true, retirada_tecnico_nome: tecnicoNome.trim() || null } : { ...base, retirada_tecnico_id: tecnico };
   }
 
@@ -104,7 +108,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
         : p.usa_chip && !ruim.chip ? `Escolha o chip de ${p.nome}.` : `Escolha o suporte e a case de ${p.nome} (ou Nenhum/Nenhuma).`);
     }
     if (faltaEnd && faltaEnd.length > 0) { setEnvioAberto(true); return void erro("Preencha os dados de envio: remetente, CEP, rua, número, cidade e UF (ou marque Endereço ainda não definido)."); }
-    if (!envio && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
+    if (tipo === "separacao_retirada" && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
     if ((!prazo || prazo < hojeSP()) && erro("Informe o prazo (de hoje em diante).")) return;
     setOcupado(true);
     const { data, error } = await rpcSeguro("calcular_sla", { p_total: total() });
@@ -144,7 +148,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
           </ul>
           {envio ? (
             <p>Envio: {semEndereco ? "endereço ainda não definido" : `${end.remetente} · ${end.rua}, ${end.numero}${end.complemento ? ` ${end.complemento}` : ""}${end.bairro ? ` - ${end.bairro}` : ""} · ${end.cidade}/${end.uf} · CEP ${end.cep}`}</p>
-          ) : <p>Retira: <strong>{tec}</strong></p>}
+          ) : separacao ? <p>Destino: definido depois da separação</p> : <p>Retira: <strong>{tec}</strong></p>}
           <p>Prazo: <strong>{dataBR(prazo)}</strong></p>
           {obs && <p className="text-slate-600">{obs}</p>}
           {vaiCompra && <p className="font-medium text-amber-700">Esta solicitação vai para o fluxo de compra: falta estoque livre de algum item.</p>}
@@ -226,6 +230,8 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
             <input className="campo mt-1" inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} />
           </label>
         </details>
+      ) : separacao ? (
+        <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">O destino (envio ou retirada) é definido depois da separação pela equipe de agendamento.</p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Técnico que vai retirar
@@ -243,7 +249,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
         </div>
       )}
 
-      <label className="block text-sm sm:w-1/2">Prazo ({envio ? "envio" : "retirada"})
+      <label className="block text-sm sm:w-1/2">Prazo{separacao ? "" : ` (${envio ? "envio" : "retirada"})`}
         <input type="date" className="campo mt-1" value={prazo} min={hojeSP()} onChange={(e) => setPrazo(e.target.value)} required />
       </label>
       <label className="block text-sm">Observação
