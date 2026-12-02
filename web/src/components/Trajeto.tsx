@@ -35,6 +35,7 @@ const EV: Record<string, { cor: string; icone: string; titulo: string }> = {
   nf_solicitada: { cor: "bg-violet-400", icone: "✎", titulo: "NF solicitada" },
   destino_definido: { cor: "bg-teal-600", icone: "➜", titulo: "Destino definido" },
   obs_estoque: { cor: "bg-slate-500", icone: "✎", titulo: "Obs. do estoque" },
+  editada: { cor: "bg-sky-400", icone: "✎", titulo: "Editada" },
 };
 const SENTIDO = (tipo: string) => ["envio_dispositivo", "enviar_cliente", "enviar_dedicado"].includes(tipo) ? "Envio" : ["separacao_retirada", "retirar_dedicado"].includes(tipo) ? "Retirada" : tipo === "separacao" ? "Separação" : "Transferência";
 

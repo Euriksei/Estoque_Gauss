@@ -230,3 +230,66 @@ export function itensParaRpc(itens: ItemForm[], associados: Associado[] = []) {
 // Tablet (kit_escolha_obrigatoria): cada grupo do kit precisa de uma escolha (inclusive "Nenhum").
 export const kitPendente = (itens: ItemForm[], associados: Associado[]) =>
   itens.some((it) => it.kitObrigatorio && associados.some((a) => a.produto_id === it.produto_id && a.grupo && it.kitGrupo?.[a.grupo] === undefined));
+
+// Edição: remonta os cards do formulário a partir das linhas gravadas (o banco guarda tudo somado, kit incluído).
+// Item principal = linha que não é periférico de outra linha; o kit dele é tirado das linhas (pelo que existe),
+// em "Kit completo" quando bate com o padrão, senão periférico a periférico. O que sobrar vira item avulso.
+export function itensDeLinhas(linhas: { produto_id: number; quantidade: number; condicao: string | null }[], produtos: Produto[], associados: Associado[]): ItemForm[] {
+  const prod = new Map(produtos.map((p) => [p.id, p]));
+  const chave = (pid: number, cond: string | null) => (prod.get(pid)?.usa_chip ? `${pid}|${cond ?? "novo"}` : String(pid));
+  const pool = new Map<string, number>();
+  for (const l of linhas) pool.set(chave(l.produto_id, l.condicao), (pool.get(chave(l.produto_id, l.condicao)) ?? 0) + l.quantidade);
+  const tem = (pid: number, q: number) => (pool.get(String(pid)) ?? 0) >= q && q > 0;
+  const tira = (pid: number, q: number) => pool.set(String(pid), (pool.get(String(pid)) ?? 0) - q);
+  const presentes = new Set(linhas.map((l) => l.produto_id));
+  const ehPeriferico = (pid: number) => associados.some((a) => a.associado_id === pid && presentes.has(a.produto_id) && a.produto_id !== pid);
+
+  const out: ItemForm[] = [];
+  for (const l of linhas.filter((x) => !ehPeriferico(x.produto_id))) {
+    const k = chave(l.produto_id, l.condicao);
+    const q = Math.min(l.quantidade, pool.get(k) ?? 0);
+    if (q <= 0) continue;
+    pool.set(k, (pool.get(k) ?? 0) - q);
+    const p = prod.get(l.produto_id);
+    const it: ItemForm = { produto_id: l.produto_id, quantidade: q, chip: p?.usa_chip ? l.condicao ?? "novo" : undefined };
+    const assoc = associados.filter((a) => a.produto_id === l.produto_id);
+    if (assoc.length) {
+      const kit: Record<string, { on?: boolean }> = {};
+      const kitGrupo: Record<string, number> = {};
+      let padrao = true;
+      for (const a of assoc) {
+        const qa = a.quantidade * q;
+        let on: boolean;
+        if (a.grupo) {
+          if (kitGrupo[a.grupo] && kitGrupo[a.grupo] !== 0) continue; // grupo já escolhido
+          on = tem(a.associado_id, qa);
+          if (on) { kitGrupo[a.grupo] = a.associado_id; padrao = false; } else if (kitGrupo[a.grupo] === undefined) kitGrupo[a.grupo] = 0;
+        } else {
+          on = tem(a.associado_id, qa);
+          kit[String(a.associado_id)] = { on };
+          if (on !== !a.opcional) padrao = false;
+        }
+        if (!on) continue;
+        tira(a.associado_id, qa);
+        for (const b of associados.filter((x) => x.produto_id === a.associado_id)) {
+          const qb = b.quantidade * qa;
+          const onB = tem(b.associado_id, qb);
+          kit[`${a.associado_id}>${b.associado_id}`] = { on: onB };
+          if (onB !== !b.opcional) padrao = false;
+          if (onB) tira(b.associado_id, qb);
+        }
+      }
+      if (p?.kit_escolha_obrigatoria) Object.assign(it, { kitObrigatorio: true, kitAberto: true, kit, kitGrupo });
+      else if (!padrao) Object.assign(it, { kitAberto: true, kit, kitGrupo });
+    }
+    out.push(it);
+  }
+  // Sobras (pedidas além do kit ou sem item principal): itens avulsos.
+  for (const [k, q] of pool) {
+    if (q <= 0) continue;
+    const [pid, cond] = k.split("|");
+    const p = prod.get(Number(pid));
+    out.push({ produto_id: Number(pid), quantidade: q, chip: p?.usa_chip ? cond ?? "novo" : undefined });
+  }
+  return out;
+}

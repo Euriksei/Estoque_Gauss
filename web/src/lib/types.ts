@@ -101,7 +101,7 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   nf_solicitada?: boolean; nf_solicitada_por_nome?: string | null; nf_solicitada_em?: string | null; pode_marcar_nf_solicitada?: boolean;
   pode_concluir_parcial?: boolean; pode_retomar_restante?: boolean; parcial?: boolean; itens_atendidos?: number;
   pode_definir_destino?: boolean; origem_separacao?: boolean; itens_sem_estoque?: ItemFaltando[] | null;
-  obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean };
+  obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean; pode_editar?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
 export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 

@@ -25,25 +25,34 @@ const dataBR = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
 //  - Separação: ainda não se sabe se vai ser envio ou retirada; o destino é definido depois da separação.
 // "Enviar" abre o resumo com o SLA; "Confirmar" grava.
 export type SaldoLivre = { local_id: number; produto_id: number; condicao: string; quantidade: number };
+// Edição (editar_solicitacao, antes do aceite): o formulário vem preenchido e salva direto, sem o resumo.
+export type InicialSolicitacao = {
+  tipo: string; origem_id: number | null; unidade_id: number | null; cliente_avulso: string | null; finalidade: string | null; chamado_url: string | null;
+  prazo: string | null; observacao: string | null; endereco_indefinido: boolean; documento: string | null;
+  end: { remetente: string; cep: string; rua: string; numero: string; complemento: string; bairro: string; cidade: string; uf: string };
+  tecnico_id: number | null; tecnico_nao_cadastrado: boolean; tecnico_nome: string | null; itens: ItemForm[];
+};
 
-export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecnicos, saldo, aoConcluir }: {
+export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecnicos, saldo, aoConcluir, edicao }: {
   produtos: Produto[]; associados: Associado[]; unidades: Unidade[]; estoques: Local[]; tecnicos: Tecnico[]; saldo: SaldoLivre[]; aoConcluir?: () => void;
+  edicao?: { id: number; inicial: InicialSolicitacao; cancelar: () => void };
 }) {
+  const ini = edicao?.inicial;
   const router = useRouter();
-  const [tipo, setTipo] = useState<Tipo>("envio_dispositivo");
-  const [unidade, setUnidade] = useState<number | "">("");
-  const [clienteAvulso, setClienteAvulso] = useState("");
-  const [origem, setOrigem] = useState<number | "">(estoques.length === 1 ? estoques[0].id : "");
-  const [finalidade, setFinalidade] = useState("");
-  const [chamado, setChamado] = useState("");
-  const [itens, setItens] = useState<ItemForm[]>([]);
-  const [semEndereco, setSemEndereco] = useState(false);
-  const [documento, setDocumento] = useState(""); // CPF/CNPJ do destinatário (opcional; vai na Declaração de conteúdo)
-  const [end, setEnd] = useState({ remetente: "", cep: "", rua: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "" });
-  const [tecnico, setTecnico] = useState<number | "">("");
-  const [tecnicoNome, setTecnicoNome] = useState("");
-  const [prazo, setPrazo] = useState("");
-  const [obs, setObs] = useState("");
+  const [tipo, setTipo] = useState<Tipo>(ini && ini.tipo in TIPOS ? ini.tipo as Tipo : "envio_dispositivo");
+  const [unidade, setUnidade] = useState<number | "">(ini ? ini.unidade_id ?? (ini.cliente_avulso ? CLIENTE_NOVO : "") : "");
+  const [clienteAvulso, setClienteAvulso] = useState(ini?.cliente_avulso ?? "");
+  const [origem, setOrigem] = useState<number | "">(ini?.origem_id ?? (estoques.length === 1 ? estoques[0].id : ""));
+  const [finalidade, setFinalidade] = useState(ini?.finalidade ?? "");
+  const [chamado, setChamado] = useState(ini?.chamado_url ?? "");
+  const [itens, setItens] = useState<ItemForm[]>(ini?.itens ?? []);
+  const [semEndereco, setSemEndereco] = useState(!!ini?.endereco_indefinido);
+  const [documento, setDocumento] = useState(ini?.documento ?? ""); // CPF/CNPJ do destinatário (opcional; vai na Declaração de conteúdo)
+  const [end, setEnd] = useState(ini?.end ?? { remetente: "", cep: "", rua: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "" });
+  const [tecnico, setTecnico] = useState<number | "">(ini ? (ini.tecnico_nao_cadastrado ? SEM_CADASTRO : ini.tecnico_id ?? "") : "");
+  const [tecnicoNome, setTecnicoNome] = useState(ini?.tecnico_nome ?? "");
+  const [prazo, setPrazo] = useState(ini?.prazo ?? "");
+  const [obs, setObs] = useState(ini?.observacao ?? "");
   const [envioAberto, setEnvioAberto] = useState(true);
   const [resumo, setResumo] = useState<{ sla_dias: number; sla_data: string } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
@@ -110,6 +119,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     if (faltaEnd && faltaEnd.length > 0) { setEnvioAberto(true); return void erro("Preencha os dados de envio: remetente, CEP, rua, número, cidade e UF (ou marque Endereço ainda não definido)."); }
     if (tipo === "separacao_retirada" && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
     if ((!prazo || prazo < hojeSP()) && erro("Informe o prazo (de hoje em diante).")) return;
+    if (edicao) return void confirmar(); // edição: salva direto (o banco recalcula o SLA e o em compra)
     setOcupado(true);
     const { data, error } = await rpcSeguro("calcular_sla", { p_total: total() });
     setOcupado(false);
@@ -120,8 +130,11 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
   async function confirmar() {
     setOcupado(true); setMsg(null);
-    const { error } = await rpcSeguro("criar_solicitacao", { p: payload() });
+    const { error } = edicao
+      ? await rpcSeguro("editar_solicitacao", { p_solicitacao: edicao.id, p: payload() })
+      : await rpcSeguro("criar_solicitacao", { p: payload() });
     setOcupado(false);
+    if (edicao) { if (error) return setMsg({ ok: false, texto: error.message }); return aoConcluir?.(); }
     if (error) { setResumo(null); return setMsg({ ok: false, texto: error.message }); }
     setResumo(null); setItens([]); setObs(""); setChamado(""); setPrazo(""); setTecnico(""); setTecnicoNome("");
     setEnd({ remetente: "", cep: "", rua: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "" }); setSemEndereco(false);
@@ -169,7 +182,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
   return (
     <form onSubmit={abrirResumo} noValidate className="card space-y-4">
-      <h2 className="font-medium">Nova solicitação</h2>
+      <h2 className="font-medium">{edicao ? `Editar solicitação #${edicao.id}` : "Nova solicitação"}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Tipo
           <select className="campo mt-1" value={tipo} onChange={(e) => setTipo(e.target.value as Tipo)}>
@@ -256,7 +269,12 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
         <textarea className="campo mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
       </label>
       {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
-      <button className="btn" disabled={ocupado}>Enviar</button>
+      {edicao ? (
+        <div className="flex gap-2">
+          <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Salvar alterações"}</button>
+          <button type="button" className="btn-sec" disabled={ocupado} onClick={edicao.cancelar}>Cancelar</button>
+        </div>
+      ) : <button className="btn" disabled={ocupado}>Enviar</button>}
     </form>
   );
 }

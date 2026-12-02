@@ -42,7 +42,8 @@ declare
     'public.marcar_nf_solicitada(bigint,boolean)',
     'public.concluir_separacao_parcial(bigint,text)', 'public.retomar_restante(bigint)',
     'public.fn_itens_sem_estoque(public.solicitacao)', 'public.definir_destino(bigint,text,integer,text,boolean,date,jsonb)',
-    'public.salvar_obs_estoque(bigint,text)'];
+    'public.salvar_obs_estoque(bigint,text)',
+    'public.editar_solicitacao(bigint,jsonb)', 'public.fn_pode_editar_solicitacao(public.solicitacao)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

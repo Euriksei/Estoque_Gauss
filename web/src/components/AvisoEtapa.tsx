@@ -1,12 +1,14 @@
 "use client";
 import { useEffect } from "react";
-import { EVENTO_ETAPA } from "@/lib/etapa";
+import { EVENTO_ETAPA, lerAvisoGuardado } from "@/lib/etapa";
 import { useSucesso } from "@/lib/useSucesso";
 
 // Aviso na lista depois de uma ação que muda a etapa (ex.: "Solicitação #12 foi para Aguardando NF"). Some em ~4 s.
 export function AvisoEtapa() {
   const [texto, mostrar, classe] = useSucesso();
   useEffect(() => {
+    const guardado = lerAvisoGuardado();
+    if (guardado) mostrar(guardado);
     const ouvir = (e: Event) => mostrar((e as CustomEvent<string>).detail);
     window.addEventListener(EVENTO_ETAPA, ouvir);
     return () => window.removeEventListener(EVENTO_ETAPA, ouvir);

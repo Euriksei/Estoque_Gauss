@@ -1802,3 +1802,55 @@ select 'trajeto obs: ' || string_agg(detalhe, ' | ' order by quando, ordem) from
 \echo '--- obs em atendida (deve falhar)'
 select salvar_obs_estoque(:a41, 'depois');
 \set ON_ERROR_STOP on
+
+\echo '--- 44. Ajustes 16: editar a solicitação antes do aceite'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as e44 \gset
+select 'criador pode_editar=' || pode_editar from solicitacao_acoes where id = :e44;
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_id',:ze23,'origem_id',:n23,'unidade_id',:uk,
+  'finalidade','mobilizacao','prazo',:'hoje26','observacao','trocar para retirada',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',2), jsonb_build_object('produto_id',:m26,'condicao','vivo','quantidade',1))));
+select 'editada: ' || s.tipo || ' fin=' || s.finalidade || ' técnico=' || coalesce(s.retirada_tecnico_id = :ze23, false) || ' indef=' || coalesce(s.endereco_indefinido::text, 'null')
+       || ' itens=' || (select string_agg(p.nome || ' x' || i.quantidade, ', ' order by p.nome) from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = s.id)
+       || ' sla=' || s.sla_dias || ' criador=' || fn_nome_usuario(s.tecnico_id)
+  from solicitacao s where s.id = :e44;
+\echo '--- editar para um item sem estoque: vai para em compra; voltar: sai'
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',99999))));
+select 'em compra: ' || situacao || ' criada_em_compra=' || (select em_compra_na_criacao from solicitacao where id = :e44) || ' sla=' || (select sla_dias from solicitacao where id = :e44)
+  from solicitacao_acoes where id = :e44;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f4',false) \gset
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+select 'servicedesk editou: ' || situacao || ' criada_em_compra=' || (select em_compra_na_criacao from solicitacao where id = :e44) || ' origem_separacao=' || origem_separacao
+  from solicitacao_acoes where id = :e44;
+\set ON_ERROR_STOP off
+\echo '--- editar sem itens (deve falhar e não muda nada)'
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26'));
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\echo '--- operador (não criou) edita (deve falhar)'
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))));
+\set ON_ERROR_STOP on
+select 'operador pode_editar=' || pode_editar || ' itens=' || (select sum(quantidade) from solicitacao_item where solicitacao_id = :e44) from solicitacao_acoes where id = :e44;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select 'auditoria: ' || count(*) || ' antes=' || min(antes->>'tipo') from auditoria where tabela = 'solicitacao' and registro_id = :e44::text and acao = 'SOLICITACAO_EDITADA';
+select 'trajeto: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :e44 and evento = 'editada';
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:e44);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- editar aceita (deve falhar)'
+select editar_solicitacao(:e44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))));
+\set ON_ERROR_STOP on
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as c44 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select cancelar_solicitacao(:c44);
+\set ON_ERROR_STOP off
+\echo '--- editar cancelada (deve falhar)'
+select editar_solicitacao(:c44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))));
+\set ON_ERROR_STOP on
