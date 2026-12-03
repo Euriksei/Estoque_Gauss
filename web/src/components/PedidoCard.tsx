@@ -20,7 +20,7 @@ const BADGE: Record<string, string> = {
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, obsEstoque, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, obsEstoque, trocaEquivalente, itensTrocados, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -42,6 +42,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   parcial?: { modo: "entrega" | "encerrada"; texto: string };
   // Obs. do estoque (solicitacao_acoes.obs_estoque*): editável por operador/líder/admin; os outros só leem.
   obsEstoque?: { texto: string | null; por?: string | null; em?: string | null; podeEditar: boolean };
+  trocaEquivalente?: boolean; // solicitacao_acoes.pode_trocar_equivalente: botão ⇄ Trocar nas linhas com equivalente
+  itensTrocados?: number | null; // selo ⇄ no card recolhido
   acaoCard?: React.ReactNode; // atalho no card recolhido (ex.: ícone da declaração de conteúdo)
   associados?: Associado[]; // para indentar os periféricos do kit abaixo do item principal
   children?: React.ReactNode;
@@ -105,6 +107,9 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             const tot = pend.length;
             return <span title="Itens separados" className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${feitos === tot ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{feitos}/{tot}</span>;
           })()}
+          {!!itensTrocados && (
+            <span title={`${itensTrocados} ${itensTrocados === 1 ? "item trocado" : "itens trocados"} por equivalente`} className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">⇄{itensTrocados > 1 ? ` ${itensTrocados}` : ""}</span>
+          )}
           {obsEstoque?.texto && (
             <span title="Tem observação do estoque" className="text-slate-500">
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-label="Tem observação do estoque"><path d="M4 5h16v11H9l-5 4z" /></svg>
@@ -160,6 +165,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             const f = faltaDe(i);
             const extra = [i.reservar_para_unidade_id && `dedicado para: ${nomeUn.get(i.reservar_para_unidade_id)}`, i.reservado_unidade_id && `sai do dedicado de: ${nomeUn.get(i.reservado_unidade_id)}`].filter(Boolean).join(" · ");
             return { id: i.id, nivel: nivel as 0 | 1, quantidade: i.quantidade, nome: nomeItem(i), extra: extra || undefined, separado: !!i.separado, falta: f ? { falta: f.falta, livre: f.livre } : null,
+              troca: i.produto_solicitado_id ? { de: i.produto_solicitado_nome ?? "item pedido", por: i.trocado_por_nome, motivo: i.troca_motivo } : null,
+              trocar: !!trocaEquivalente && !!i.tem_equivalente && !i.atendido,
               estado: i.atendido ? "entregue" as const : parcial?.modo === "entrega" && !i.separado ? "depois" as const : parcial?.modo === "encerrada" ? "pendente" as const : undefined };
           })}
           rodapeExtra={<>

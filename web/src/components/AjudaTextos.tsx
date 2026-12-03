@@ -23,6 +23,7 @@ export const AJUDA = {
         <li><strong>Em produção:</strong> o responsável separa o material dentro do SLA (até 20 itens: 1 dia útil; acima de 20: 2 dias úteis), marcando cada item no checklist.</li>
         <li><strong>Separação concluída:</strong> com todos os itens marcados, o responsável conclui. O Envio vai para <strong>Aguardando NF</strong>, a Retirada para <strong>Aguardando retirada</strong>, e a solicitação passa para o líder de estoque.</li>
         <li><strong>Encerrar parcialmente:</strong> se só parte dos itens estiver pronta, marque esses itens e clique em <strong>Encerrar parcialmente</strong>. Eles seguem pelas etapas normais e só eles saem do estoque. A solicitação fica em <strong>Encerradas parcialmente</strong> até alguém clicar em <strong>Retomar restante</strong> para enviar o resto.</li>
+        <li><strong>Trocar por equivalente:</strong> na produção, o estoque pode trocar um item por outro equivalente (outra case, outro carregador, Pro5 ↔ FMC650). O sistema guarda o que foi pedido e o que foi enviado.</li>
         <li><strong>Separação:</strong> o responsável separa e clica em <strong>Separação concluída</strong>; a solicitação vai para <strong>Separados</strong> e nada sai do estoque. Depois o agendamento, o ServiceDesk, o líder ou o administrador clica em <strong>Definir destino</strong>: <strong>Retirada</strong> (técnico e dia) leva para Aguardando retirada; <strong>Envio</strong> (endereço) leva para Aguardando NF. Daí em diante segue como uma Retirada ou um Envio.</li>
       </ul>
     </>,

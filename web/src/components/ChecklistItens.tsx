@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
+import { TrocarEquivalente } from "@/components/TrocarEquivalente";
 
 export type LinhaChecklist = {
   id: number; nivel: 0 | 1; quantidade: number; nome: string; extra?: string; separado: boolean;
@@ -9,6 +10,9 @@ export type LinhaChecklist = {
   // Encerrar parcialmente: entregue = já saiu numa entrega anterior (travada, fora do progresso);
   // depois = não vai nesta entrega parcial (esmaecida); pendente = falta entregar (encerrada parcialmente).
   estado?: "entregue" | "depois" | "pendente";
+  // Troca por equivalente: de = o que foi pedido (a linha mostra "~~de~~ → nome"); trocar = mostra o botão ⇄ Trocar.
+  troca?: { de: string; por?: string | null; motivo?: string | null } | null;
+  trocar?: boolean;
 };
 
 // Lista de itens da solicitação com o checklist de separação.
@@ -21,6 +25,7 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
   const [marcado, setMarcado] = useState<Record<number, boolean>>(() => Object.fromEntries(linhas.map((l) => [l.id, l.separado])));
   const [ocupados, setOcupados] = useState<Set<number>>(new Set());
   const [erro, setErro] = useState("");
+  const [trocando, setTrocando] = useState<LinhaChecklist | null>(null);
   const emVoo = useRef(new Set<number>());
   // Dados novos do servidor (router.refresh): sincroniza o que não está em voo.
   const chaveServidor = linhas.map((l) => `${l.id}:${l.separado ? 1 : 0}`).join(",");
@@ -80,8 +85,17 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
             <>
               <span className={`min-w-12 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${l.nivel ? "bg-slate-50 text-slate-600" : "bg-slate-100 text-slate-800"}`}>{l.quantidade}×</span>
               <span className={`transition-colors duration-200 motion-reduce:transition-none ${ok && mostrarProgresso ? "text-slate-400 line-through" : l.nivel ? "text-slate-600" : ""}`}>
-                {l.nome}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
+                {l.troca ? (
+                  <span title={[`Solicitado: ${l.troca.de}`, l.troca.por && `trocado por ${l.troca.por}`, l.troca.motivo && `motivo: ${l.troca.motivo}`].filter(Boolean).join(" · ")}>
+                    <s className="text-slate-400">{l.troca.de}</s> <span aria-hidden>→</span><span className="sr-only">trocado por</span> <strong>{l.nome}</strong>
+                    <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-sky-800">⇄ trocado</span>
+                  </span>
+                ) : l.nome}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
               </span>
+              {l.trocar && !entregue && (
+                <button type="button" className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-marinho-900 hover:bg-slate-50"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); setTrocando(l); }} aria-label={`Trocar ${l.nome} por equivalente`}>⇄ Trocar</button>
+              )}
               {l.falta && <span className="ml-auto rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-900">sem estoque · faltam {l.falta.falta} · livre {l.falta.livre}</span>}
               {entregue && <span className="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">✓ entregue</span>}
               {l.estado === "depois" && <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">fica para depois</span>}
@@ -108,6 +122,7 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
         })}
         {rodapeExtra}
       </ul>
+      {trocando && <TrocarEquivalente item={trocando.id} nome={trocando.nome} quantidade={trocando.quantidade} fechar={() => setTrocando(null)} />}
       {erro && <p role="alert" className="animate-pop mt-1 text-xs text-marca-700 motion-reduce:animate-none">{erro}</p>}
     </div>
   );

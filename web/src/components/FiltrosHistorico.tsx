@@ -1,9 +1,11 @@
 "use client";
 import { useState } from "react";
+import { FiltroResponsavel } from "@/components/FiltroResponsavel";
 
 // Filtros do Histórico (GET na própria URL: o filtro roda no servidor). No celular ficam atrás do botão "Filtros".
-export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, situacao = "", tipos, usuarios }: {
+export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, situacao = "", resp = "", responsaveis = [], tipos, usuarios }: {
   periodo: string; de: string; ate: string; q: string; tipo: string; usuario: string; situacao?: string;
+  resp?: string; responsaveis?: { id: string; nome: string }[];
   tipos: [string, string][]; usuarios: { id: string; nome: string }[];
 }) {
   const [aberto, setAberto] = useState(false);
@@ -49,6 +51,7 @@ export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, situacao 
           <option value="">Todas as situações</option>
           <option value="encerrada_parcial">Encerrada parcialmente</option>
         </select>
+        <FiltroResponsavel valor={resp} opcoes={responsaveis} />
         <button className="btn-sec">Filtrar</button>
       </form>
     </div>

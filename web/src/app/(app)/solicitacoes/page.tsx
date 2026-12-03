@@ -15,6 +15,7 @@ import { LinkDeclaracao } from "@/components/LinkDeclaracao";
 import { ConfirmarRetirada, DefinirDestino, EncerrarParcial, VoltarEtapa } from "@/components/EtapaAcoes";
 import { AvisoEtapa } from "@/components/AvisoEtapa";
 import { CaixaNfSolicitada, SeloNfSolicitada } from "@/components/NfSolicitada";
+import { FiltroResponsavel } from "@/components/FiltroResponsavel";
 import { NovaSolicitacao, type SaldoLivre } from "@/components/SolicitacaoForm";
 import type { DedicadoNoLocal } from "@/components/TransferenciaForm";
 import { ehAgendamento, hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
@@ -23,9 +24,10 @@ export const dynamic = "force-dynamic";
 
 // Solicitações = o agendamento pede envio para cliente (itens livres ou dedicado inteiro) ou a retirada de
 // um dedicado no cliente. O estoque aceita (em produção, prazo de 1 dia) e atende.
-// Busca da tela: HW do chamado ("123", "hw123", "HW-0123": compara os dígitos), nº da solicitação ou nome do cliente/unidade.
+// Busca da tela: HW do chamado ("123", "hw123", "HW-0123": compara os dígitos), nº da solicitação, nome do responsável
+// ou do cliente/unidade (sem acento e sem diferenciar maiúscula).
 const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-function casa(termo: string, s: Pedido, cliente: string) {
+function casa(termo: string, s: Pedido, cliente: string, responsavel: string) {
   const t = termo.trim();
   if (!t) return true;
   if (/^(hw)?[\s#-]*\d+$/i.test(t)) {
@@ -33,11 +35,13 @@ function casa(termo: string, s: Pedido, cliente: string) {
     const hw = s.chamado_url?.match(/HW-?(\d+)/i)?.[1];
     if ((hw && Number(hw) === n) || s.id === n) return true;
   }
-  return semAcento(cliente).includes(semAcento(t));
+  const n = semAcento(t);
+  return semAcento(responsavel).includes(n) || semAcento(cliente).includes(n);
 }
 
-export default async function Solicitacoes({ searchParams }: { searchParams: { q?: string } }) {
+export default async function Solicitacoes({ searchParams }: { searchParams: { q?: string; resp?: string } }) {
   const q = (searchParams.q ?? "").trim();
+  const resp = (searchParams.resp ?? "").trim(); // filtro Responsável: id do usuário ou "sem"
   const usuario = (await getUsuario())!;
   // O técnico não tem telas (o layout mostra o aviso).
   if ((usuario.perfil as string) === "tecnico") redirect("/");
@@ -46,7 +50,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
   const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "separacao", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
   const ULTIMAS = 30;
-  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos,pode_definir_destino,origem_separacao,itens_sem_estoque,obs_estoque,obs_estoque_por_nome,obs_estoque_em,pode_editar_obs_estoque,pode_editar";
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos,pode_definir_destino,origem_separacao,itens_sem_estoque,obs_estoque,obs_estoque_por_nome,obs_estoque_em,pode_editar_obs_estoque,pode_editar,pode_trocar_equivalente,itens_trocados";
   const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
@@ -76,7 +80,11 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const junto = (origem: number | null) => (u: number) => dedicados.filter((d) => d.local_id === origem && d.unidade_id === u && d.quantidade > 0)
     .map((d) => `${d.quantidade}× ${nomeItem(prod.get(d.produto_id)?.nome, prod.get(d.produto_id)?.usa_chip, d.condicao)}`);
   const clienteDe = (s: Pedido) => (s.unidade_id ? nomeUn.get(s.unidade_id) ?? "" : s.cliente_avulso ?? "");
-  const achados = q ? pedidos.filter((s) => casa(q, s, clienteDe(s))) : pedidos;
+  const casaResp = (s: Pedido) => !resp || (resp === "sem" ? !acao.get(s.id)?.responsavel_id : acao.get(s.id)?.responsavel_id === resp);
+  const achados = q || resp ? pedidos.filter((s) => (!q || casa(q, s, clienteDe(s), acao.get(s.id)?.responsavel_nome ?? "")) && casaResp(s)) : pedidos;
+  // Opções do filtro: os responsáveis que aparecem nas solicitações carregadas.
+  const responsaveis = [...new Map([...acao.values()].filter((a) => a.responsavel_id && a.responsavel_nome).map((a) => [a.responsavel_id!, a.responsavel_nome!])).entries()]
+    .map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const grupos = [
     // Em compra é etapa própria: a aberta com item sem saldo fica só lá e volta para Pendentes quando tudo tiver estoque.
     { id: "pendentes", titulo: "Pendentes", sit: ["aberta"] },
@@ -120,6 +128,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
             <PedidoCard key={s.id} s={s} situacao={sit} nomeUn={nomeUn} dedicadoJunto={sit === "aberta" || sit === "em_producao" ? junto(s.origem_id) : undefined}
               nomeTecnico={nomeTec} faltando={sit === "em_compra" ? a?.itens_faltando : a?.itens_sem_estoque ?? undefined} associados={cat.associados} responsavel={a?.responsavel_nome ?? null} souResponsavel={sou} finalizadoPor={a?.finalizado_por_nome} canceladoPor={a?.cancelado_por_nome} rastreio={a?.codigo_rastreio}
               separadoPor={a?.separado_por_nome} separadoEm={a?.separado_em} parcial={parcial}
+              trocaEquivalente={!!a?.pode_trocar_equivalente} itensTrocados={a?.itens_trocados}
               obsEstoque={{ texto: a?.obs_estoque ?? null, por: a?.obs_estoque_por_nome, em: a?.obs_estoque_em, podeEditar: !!a?.pode_editar_obs_estoque }}
               nf={a?.nf_arquivo || a?.nf_numero || sit === "aguardando_nf" ? <>
                 {a?.nf_arquivo ? <><AbrirNf caminho={a.nf_arquivo} numero={a.nf_numero} />{a.nf_anexada_por_nome && <p className="text-xs text-slate-600">anexada por {a.nf_anexada_por_nome}</p>}</> : a?.nf_numero ? <strong>NF {a.nf_numero}</strong> : null}
@@ -196,13 +205,14 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
       )}
       {erroCarga && <p className="rounded border border-marca-100 bg-marca-50 p-2 text-sm text-marca-700">Não foi possível carregar tudo: {erroCarga}. Recarregue a página.</p>}
       <AvisoEtapa />
-      <PainelEtapas etapas={etapas} padrao={padrao} totalMinhas={minhas} forcar={q ? etapas.find((e) => e.total > 0)?.id ?? null : null}
+      <PainelEtapas etapas={etapas} padrao={padrao} totalMinhas={minhas} forcar={q || resp ? etapas.find((e) => e.total > 0)?.id ?? null : null}
         busca={<>
       <form className="flex flex-wrap items-center gap-2" role="search">
-        <input name="q" defaultValue={q} placeholder="Buscar chamado, nº ou cliente" className="campo w-72" aria-label="Buscar chamado, nº ou cliente" />
+        <input name="q" defaultValue={q} placeholder="Buscar chamado, nº, responsável ou cliente" className="campo w-80" aria-label="Buscar chamado, nº, responsável ou cliente" />
+        <FiltroResponsavel valor={resp} opcoes={responsaveis} />
         <button className="btn-sec">Buscar</button>
-        {q && <a className="text-sm text-marinho-700 underline" href="/solicitacoes">Limpar</a>}
-        {q && <span className="text-sm text-slate-600">{achados.length} {achados.length === 1 ? "encontrada" : "encontradas"}</span>}
+        {(q || resp) && <a className="text-sm text-marinho-700 underline" href="/solicitacoes">Limpar</a>}
+        {(q || resp) && <span className="text-sm text-slate-600">{achados.length} {achados.length === 1 ? "encontrada" : "encontradas"}</span>}
         {q && (
           <a className="text-sm text-marinho-700 underline" href={`/historico?periodo=custom&de=2020-01-01&ate=${hojeSP()}&q=${encodeURIComponent(q)}`}>
             {achados.length === 0 ? "Nada aqui. Buscar no Histórico" : "Buscar no Histórico"}

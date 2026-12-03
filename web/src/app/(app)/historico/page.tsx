@@ -22,7 +22,7 @@ type Mov = {
   movimentacao_item: { quantidade: number; condicao: string; produto: { nome: string; usa_chip: boolean } | null }[];
 };
 type Sol = { id: number; movimentacao_id: number; chamado_url: string | null; responsavel_nome: string | null; finalizado_por_nome: string | null; cancelado_por_nome: string | null; tipo?: string; situacao?: string; nf_numero?: string | null; nf_arquivo?: string | null };
-type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; situacao?: string; pagina?: string };
+type Busca = { periodo?: string; de?: string; ate?: string; q?: string; tipo?: string; usuario?: string; situacao?: string; resp?: string; pagina?: string };
 // Uma linha por entrega da solicitação (a parcial tem mais de uma: cada uma com o seu movimento e a sua NF).
 type Entrega = { solicitacao_id: number; movimentacao_id: number; parcial: boolean | null; nf_numero: string | null; nf_arquivo: string | null };
 
@@ -103,18 +103,31 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
     movsSituacao = [...new Set([...((ent ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id), ...solIds.map((x) => x.movimentacao_id)].filter((x): x is number => x != null))];
   }
 
+  // Filtro Responsável: os movimentos (e as entregas parciais) das solicitações desse responsável (ou sem).
+  let movsResp: number[] | null = null;
+  if (searchParams.resp) {
+    const base = sb.from("solicitacao_acoes").select("id,movimentacao_id");
+    const { data: sr } = await (searchParams.resp === "sem" ? base.is("responsavel_id", null) : base.eq("responsavel_id", searchParams.resp)).limit(2000);
+    const sol = (sr ?? []) as { id: number; movimentacao_id: number | null }[];
+    const { data: ent } = sol.length ? await sb.from("solicitacao_entrega").select("movimentacao_id").in("solicitacao_id", sol.map((x) => x.id)) : { data: [] };
+    movsResp = [...new Set([...((ent ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id), ...sol.map((x) => x.movimentacao_id)].filter((x): x is number => x != null))];
+    if (movsSituacao) { const so = new Set(movsSituacao); movsResp = movsResp.filter((x) => so.has(x)); }
+  }
+  const movsFiltro = movsResp ?? movsSituacao;
+
   let consulta = sb.from("movimentacao")
     .select("id,tipo,status,data,criado_em,chamado_url,observacao,numero_nf,modo_envio,codigo_rastreio,cliente_avulso,tecnico_nao_cadastrado,tecnico_nome,tecnico(nome,vinculo),local_origem_id,local_destino_id, unidade:unidade_cliente(nome, cliente(nome)), criador:usuario!movimentacao_criado_por_fkey(nome), movimentacao_item(quantidade, condicao, produto(nome, usa_chip))", { count: "exact" })
     .gte("criado_em", inicioSP(de)).lt("criado_em", inicioSP(somaDias(ate, 1)));
   if (searchParams.tipo) consulta = consulta.eq("tipo", searchParams.tipo);
   if (searchParams.usuario) consulta = consulta.eq("criado_por", searchParams.usuario);
   if (filtros.length) consulta = consulta.or(filtros.join(","));
-  if (movsSituacao) consulta = consulta.in("id", movsSituacao.length ? movsSituacao : [-1]);
+  if (movsFiltro) consulta = consulta.in("id", movsFiltro.length ? movsFiltro : [-1]);
   const [{ todos }, { data, count, error }, us] = await Promise.all([
     getLocais(usuario),
     consulta.order("criado_em", { ascending: false }).order("id", { ascending: false }).range(0, pagina * POR_PAGINA - 1),
-    sb.from("usuario").select("id,nome").eq("ativo", true).neq("perfil", "tecnico").order("nome"),
+    sb.from("usuario").select("id,nome,perfil").eq("ativo", true).neq("perfil", "tecnico").order("nome"),
   ]);
+  const quemResponde = ((us.data ?? []) as { id: string; nome: string; perfil: string }[]).filter((u) => ["admin", "operador", "lider_estoque"].includes(u.perfil));
   const movs = (data ?? []) as unknown as Mov[];
   const total = count ?? movs.length;
 
@@ -160,7 +173,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
     <div className="space-y-3">
       <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Histórico de movimentações
         <span className="ml-auto"><Recarregar tabelas={["movimentacao", "solicitacao"]} /></span></h1>
-      <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""} situacao={searchParams.situacao ?? ""}
+      <FiltrosHistorico periodo={p} de={de} ate={ate} q={q} tipo={searchParams.tipo ?? ""} usuario={searchParams.usuario ?? ""} situacao={searchParams.situacao ?? ""} resp={searchParams.resp ?? ""} responsaveis={quemResponde}
         tipos={tiposFiltro} usuarios={(us.data ?? []) as { id: string; nome: string }[]} />
       <p className="text-sm text-slate-600">
         <strong>{total}</strong> {total === 1 ? "movimentação" : "movimentações"} de {de.split("-").reverse().join("/")} a {ate.split("-").reverse().join("/")}

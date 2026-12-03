@@ -87,7 +87,10 @@ export type Pedido = {
   envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
   envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
   cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null; destinatario_documento?: string | null;
-  solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; separado?: boolean; atendido?: boolean; produto: { nome: string; usa_chip: boolean } | null }[];
+  solicitacao_item: { id: number; produto_id: number; quantidade: number; condicao: string | null; reservar_para_unidade_id: number | null; reservado_unidade_id: number | null; separado?: boolean; atendido?: boolean;
+    // Troca por equivalente: produto_solicitado_* = o que foi pedido (sem FK de propósito; use o nome calculado).
+    produto_solicitado_id?: number | null; produto_solicitado_nome?: string | null; trocado_por_nome?: string | null; troca_motivo?: string | null; trocado_em?: string | null; tem_equivalente?: boolean;
+    produto: { nome: string; usa_chip: boolean } | null }[];
   solicitacao_dedicado: { unidade_id: number }[];
 };
 // Item que falta no estoque livre da origem (solicitação em compra).
@@ -101,9 +104,10 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   nf_solicitada?: boolean; nf_solicitada_por_nome?: string | null; nf_solicitada_em?: string | null; pode_marcar_nf_solicitada?: boolean;
   pode_concluir_parcial?: boolean; pode_retomar_restante?: boolean; parcial?: boolean; itens_atendidos?: number;
   pode_definir_destino?: boolean; origem_separacao?: boolean; itens_sem_estoque?: ItemFaltando[] | null;
-  obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean; pode_editar?: boolean };
+  obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean; pode_editar?: boolean;
+  pode_trocar_equivalente?: boolean; itens_trocados?: number | null };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,prazo_indefinido,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,prazo_indefinido,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido,produto_solicitado_id,produto_solicitado_nome,trocado_por_nome,troca_motivo,trocado_em,tem_equivalente, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",

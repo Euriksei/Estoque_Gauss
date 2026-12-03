@@ -1922,10 +1922,44 @@ select 'trajeto destino: ' || string_agg(detalhe, ' | ' order by quando, ordem) 
 reset role;
 drop index solicitacao_chamado_unico;
 update solicitacao set chamado_url = 'https://gauss.atlassian.net/browse/HW-9760' where id = (select max(id) from solicitacao where status <> 'cancelada' and id <> :q45);
-\ir ../atualizar_ajustes17.sql
+-- (o mesmo bloco do atualizar_ajustes17.sql)
+-- Índice único só quando não há repetidos; se houver, avisa (NOTICE) com os pares e não cria.
+do $$
+declare v text;
+begin
+  if to_regclass('public.solicitacao_chamado_unico') is not null then return; end if;
+  select string_agg(format('%s: #%s', chamado_chave, ids), '; ' order by chamado_chave) into v
+    from (select chamado_chave, string_agg(id::text, ', #' order by id) as ids
+            from public.solicitacao
+           where status <> 'cancelada' and chamado_chave is not null
+           group by chamado_chave having count(*) > 1) d;
+  if v is not null then
+    raise notice 'Chamados repetidos (o índice único NÃO foi criado; cancele ou corrija e rode de novo): %', v;
+  else
+    create unique index solicitacao_chamado_unico on public.solicitacao (chamado_chave)
+      where status <> 'cancelada' and chamado_chave is not null;
+  end if;
+end $$;
 select 'índice com repetidos: ' || (to_regclass('public.solicitacao_chamado_unico') is not null);
 update solicitacao set chamado_url = null where id = (select max(id) from solicitacao where status <> 'cancelada' and id <> :q45);
-\ir ../atualizar_ajustes17.sql
+-- (o mesmo bloco do atualizar_ajustes17.sql)
+-- Índice único só quando não há repetidos; se houver, avisa (NOTICE) com os pares e não cria.
+do $$
+declare v text;
+begin
+  if to_regclass('public.solicitacao_chamado_unico') is not null then return; end if;
+  select string_agg(format('%s: #%s', chamado_chave, ids), '; ' order by chamado_chave) into v
+    from (select chamado_chave, string_agg(id::text, ', #' order by id) as ids
+            from public.solicitacao
+           where status <> 'cancelada' and chamado_chave is not null
+           group by chamado_chave having count(*) > 1) d;
+  if v is not null then
+    raise notice 'Chamados repetidos (o índice único NÃO foi criado; cancele ou corrija e rode de novo): %', v;
+  else
+    create unique index solicitacao_chamado_unico on public.solicitacao (chamado_chave)
+      where status <> 'cancelada' and chamado_chave is not null;
+  end if;
+end $$;
 select 'índice sem repetidos: ' || (to_regclass('public.solicitacao_chamado_unico') is not null);
 
 \echo '--- desempenho: as views dão o mesmo resultado das funções (por perfil)'
@@ -1974,3 +2008,98 @@ select 'd1: diferenças=' || count(*) filter (where a.itens_faltando is distinct
   from solicitacao_acoes a join solicitacao s on s.id = a.id;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
 select 'saldo operador: ' || count(*) filter (where not fn_pode_ver_local(local_id)) || ' fora do que vê' from saldo;
+
+\echo '--- 46. Ajustes 18: trocar por equivalente'
+select (select id from produto where nome='Case Tablet 10 pinos') as c10, (select id from produto where nome='Case Tablet 4 pinos') as c4,
+       (select id from produto where nome='Módulo FMC 650') as f650, (select id from produto where nome='Módulo PRO5 Lite') as p5 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',:n23,'numero_nf','NF46','itens',jsonb_build_array(
+  jsonb_build_object('produto_id',:c10,'quantidade',10), jsonb_build_object('produto_id',:c4,'quantidade',10)))) is not null as entrada;
+select 'grupos: ' || string_agg(g.nome || '=' || (select count(*) from produto p where p.grupo_equivalencia_id = g.id), ', ' order by g.id) from grupo_equivalencia g;
+select salvar_grupo_equivalencia(null, 'Teste 46') as g46 \gset
+select salvar_grupo_equivalencia(:g46, 'Teste 46 renomeado', false);
+select definir_grupo_produto(:b26, :g46);
+select definir_grupo_produto(:b26, null);
+select 'grupo admin: ' || nome || ' ativo=' || ativo || ' buzzer=' || coalesce((select grupo_equivalencia_id::text from produto where id = :b26), 'sem') from grupo_equivalencia where id = :g46;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- agendamento cria grupo (deve falhar)'
+select salvar_grupo_equivalencia(null, 'X');
+\set ON_ERROR_STOP on
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_id',:ze23,'origem_id',:n23,'unidade_id',:uk,
+  'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:c10,'quantidade',5), jsonb_build_object('produto_id',:b26,'quantidade',1)))) as t46 \gset
+select id as i46 from solicitacao_item where solicitacao_id = :t46 and produto_id = :c10 \gset
+select id as ib46 from solicitacao_item where solicitacao_id = :t46 and produto_id = :b26 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- trocar em aberta (deve falhar)'
+select trocar_item_equivalente(:i46, :c4);
+\set ON_ERROR_STOP on
+select aceitar_solicitacao(:t46);
+select marcar_item_separado(:i46, true);
+select 'acoes: pode_trocar=' || pode_trocar_equivalente || ' trocados=' || itens_trocados from solicitacao_acoes where id = :t46;
+select 'equivalentes: ' || string_agg(nome || ' livre=' || livre || case when atual then ' (atual)' else '' end, ', ') from equivalentes_item(:i46);
+select 'tem_equivalente: case=' || tem_equivalente(i) from solicitacao_item i where id = :i46;
+select 'tem_equivalente: buzzer=' || tem_equivalente(i) from solicitacao_item i where id = :ib46;
+\echo '--- troca parcial: 2 de 5 (divide a linha)'
+select trocar_item_equivalente(:i46, :c4, 2, 'faltou a de 10');
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || ' pedido=' || coalesce(produto_solicitado_nome(i), '-') || ' sep=' || i.separado
+                               || ' por=' || coalesce(trocado_por_nome(i), '-'), ' | ' order by i.id)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :t46;
+\echo '--- troca do restante (junta na linha trocada)'
+select trocar_item_equivalente(:i46, :c4);
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || ' pedido=' || coalesce(produto_solicitado_nome(i), '-'), ' | ' order by i.id)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :t46;
+select id as j46 from solicitacao_item where solicitacao_id = :t46 and produto_id = :c4 \gset
+\echo '--- voltar 1 ao original'
+select trocar_item_equivalente(:j46, :c10, 1);
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || ' pedido=' || coalesce(produto_solicitado_nome(i), '-') || ' motivo=' || coalesce(i.troca_motivo, '-'), ' | ' order by p.nome)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :t46;
+\set ON_ERROR_STOP off
+\echo '--- trocar por item fora do grupo (deve falhar)'
+select trocar_item_equivalente(:j46, :b26);
+\echo '--- trocar o Buzzer, sem grupo (deve falhar)'
+select trocar_item_equivalente(:ib46, :c4);
+\echo '--- quantidade maior que a linha (deve falhar)'
+select trocar_item_equivalente(:j46, :c10, 99);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\echo '--- agendamento troca (deve falhar)'
+select trocar_item_equivalente(:j46, :c10);
+\echo '--- trocar linha atendida (deve falhar)'
+select trocar_item_equivalente((select min(id) from solicitacao_item where atendido), :c4);
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :t46;
+reset role;
+select coalesce(sum(delta),0) as s10 from efeito_estoque where local_id = :n23 and produto_id = :c10 \gset
+select coalesce(sum(delta),0) as s4 from efeito_estoque where local_id = :n23 and produto_id = :c4 \gset
+set role authenticated;
+select concluir_separacao(:t46);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+\echo '--- trocar em Aguardando retirada (continua marcada)'
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :t46 and produto_id = :c10), :c4);
+select 'aguardando: ' || string_agg(p.nome || ' x' || i.quantidade || ' sep=' || i.separado, ' | ' order by p.nome)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :t46;
+select confirmar_retirada(:t46) is not null as retirada;
+reset role;
+select 'débito: case10=' || (coalesce((select sum(delta) from efeito_estoque where local_id = :n23 and produto_id = :c10), 0) - :s10)
+       || ' case4=' || (coalesce((select sum(delta) from efeito_estoque where local_id = :n23 and produto_id = :c4), 0) - :s4);
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select 'trajeto: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :t46 and evento = 'item_trocado';
+\echo '--- Pro5 <-> FMC650 (mantém o chip)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:f650,'condicao','vivo','quantidade',1)))) as m46 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:m46);
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :m46), :p5);
+select 'módulo: ' || p.nome || ' ' || i.condicao || ' pedido=' || produto_solicitado_nome(i) from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :m46;
+reset role;
+update solicitacao_item set atendido = true where solicitacao_id = :m46;
+set role authenticated;
+\set ON_ERROR_STOP off
+\echo '--- trocar linha já entregue, com a solicitação em produção (deve falhar)'
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :m46), :f650);
+\set ON_ERROR_STOP on
