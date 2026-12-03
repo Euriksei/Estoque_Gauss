@@ -192,7 +192,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
       <h1 className="flex items-center gap-2 text-xl font-bold text-marinho-900">Solicitações <Ajuda titulo="Solicitações" paginas={AJUDA.solicitacoes} />
         <span className="ml-auto"><Recarregar tabelas={["solicitacao", "solicitacao_item", "movimentacao"]} /></span></h1>
       {(ehAgendamento(usuario.perfil) || usuario.perfil === "admin") && (
-        <NovaSolicitacao produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldoLivre.data ?? []) as SaldoLivre[]} />
+        <NovaSolicitacao autor={usuario.nome} produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades} estoques={estoques} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldoLivre.data ?? []) as SaldoLivre[]} />
       )}
       {erroCarga && <p className="rounded border border-marca-100 bg-marca-50 p-2 text-sm text-marca-700">Não foi possível carregar tudo: {erroCarga}. Recarregue a página.</p>}
       <AvisoEtapa />

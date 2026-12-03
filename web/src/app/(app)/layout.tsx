@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getUsuario } from "@/lib/dados";
-import { supabaseServer } from "@/lib/supabase/server";
+import { getAuthUser, getUsuario } from "@/lib/dados";
 import { PERFIS, type Perfil } from "@/lib/types";
 import { SairBotao } from "@/components/SairBotao";
 import { NovaSenhaForm } from "@/components/NovaSenhaForm";
@@ -21,8 +20,9 @@ const MENU: { href: string; nome: string; perfis: Perfil[] }[] = [
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { data: auth } = await supabaseServer().auth.getUser();
-  if (!auth.user) redirect("/login");
+  const user = await getAuthUser(); // mesmo resultado da página (cache por request)
+  if (!user) redirect("/login");
+  const auth = { user };
   const usuario = await getUsuario();
   if (!usuario) {
     // Logado, mas sem registro na tabela de usuários: avisa em vez de voltar para o login sem explicar.

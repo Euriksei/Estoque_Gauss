@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSucesso } from "@/lib/useSucesso";
 import { mesclarCep, useCep } from "@/lib/cep";
 import { MsgErro } from "@/components/MsgErro";
@@ -7,7 +7,9 @@ import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 import { Busca } from "@/components/Busca";
 import { ItensEditor, itemVazio, itensParaRpc, kitPendente, linhasKit } from "@/components/ItensEditor";
-import { CHIPS, CLIENTE_NOVO, nomeTecnicoSemCadastro, OPCAO_CLIENTE_NOVO, TECNICO_NAO_CADASTRADO, VINCULOS, hojeSP, nomeUnidade, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
+import { ChamadoPilula } from "@/components/ChamadoPilula";
+import { BadgeSentido, Bloco } from "@/components/BlocosPedido";
+import { CHIPS, CLIENTE_NOVO, nomeTecnicoSemCadastro, OPCAO_CLIENTE_NOVO, TECNICO_NAO_CADASTRADO, VINCULOS, hojeSP, msgChamadoRepetido, nomeUnidade, numeroChamado, type Associado, type ItemForm, type Local, type Produto, type Tecnico, type Unidade } from "@/lib/types";
 
 const TIPOS = {
   envio_dispositivo: "Envio",
@@ -23,19 +25,20 @@ const dataBR = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
 //  - Envio de dispositivo: os itens saem para o cliente/unidade (com os dados de envio, ou "endereço ainda não definido");
 //  - Retirada: um técnico (cadastrado ou não) retira os itens no estoque;
 //  - Separação: ainda não se sabe se vai ser envio ou retirada; o destino é definido depois da separação.
-// "Enviar" abre o resumo com o SLA; "Confirmar" grava.
+// "Enviar" (ou "Salvar alterações") abre a tela de confirmação com o SLA; "Confirmar e enviar" grava.
 export type SaldoLivre = { local_id: number; produto_id: number; condicao: string; quantidade: number };
-// Edição (editar_solicitacao, antes do aceite): o formulário vem preenchido e salva direto, sem o resumo.
+// Edição (editar_solicitacao, antes do aceite): o formulário vem preenchido; salvar também passa pela confirmação.
 export type InicialSolicitacao = {
   tipo: string; origem_id: number | null; unidade_id: number | null; cliente_avulso: string | null; finalidade: string | null; chamado_url: string | null;
-  prazo: string | null; observacao: string | null; endereco_indefinido: boolean; documento: string | null;
+  prazo: string | null; prazo_indefinido?: boolean; observacao: string | null; endereco_indefinido: boolean; documento: string | null;
   end: { remetente: string; cep: string; rua: string; numero: string; complemento: string; bairro: string; cidade: string; uf: string };
   tecnico_id: number | null; tecnico_nao_cadastrado: boolean; tecnico_nome: string | null; itens: ItemForm[];
 };
 
-export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecnicos, saldo, aoConcluir, edicao }: {
+export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecnicos, saldo, aoConcluir, edicao, autor }: {
   produtos: Produto[]; associados: Associado[]; unidades: Unidade[]; estoques: Local[]; tecnicos: Tecnico[]; saldo: SaldoLivre[]; aoConcluir?: () => void;
   edicao?: { id: number; inicial: InicialSolicitacao; cancelar: () => void };
+  autor?: string; // nome de quem está criando/editando (cabeçalho da confirmação)
 }) {
   const ini = edicao?.inicial;
   const router = useRouter();
@@ -52,6 +55,24 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   const [tecnico, setTecnico] = useState<number | "">(ini ? (ini.tecnico_nao_cadastrado ? SEM_CADASTRO : ini.tecnico_id ?? "") : "");
   const [tecnicoNome, setTecnicoNome] = useState(ini?.tecnico_nome ?? "");
   const [prazo, setPrazo] = useState(ini?.prazo ?? "");
+  const [prazoIndef, setPrazoIndef] = useState(!!ini?.prazo_indefinido);
+  const [conferi, setConferi] = useState(false); // confirmação obrigatória do chamado
+  // Chamado único (chamado_em_uso): consulta com debounce ao digitar e ao sair do campo; repetido bloqueia o envio.
+  const [chamadoUso, setChamadoUso] = useState<{ id: number } | null>(null);
+  const consulta = useRef(0);
+  async function checarChamado(valor: string) {
+    const n = ++consulta.current;
+    if (!valor.trim()) return setChamadoUso(null);
+    const { data, error } = await rpcSeguro<{ id: number }[] | { id: number } | null>("chamado_em_uso", { p_chave: valor.trim(), p_ignorar: edicao?.id ?? null });
+    if (n !== consulta.current || error) return; // resposta velha, ou a função ainda não existe: não bloqueia
+    const r = Array.isArray(data) ? data[0] : data;
+    setChamadoUso(r?.id ? { id: r.id } : null);
+  }
+  useEffect(() => {
+    const t = setTimeout(() => void checarChamado(chamado), 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chamado]);
   const [obs, setObs] = useState(ini?.observacao ?? "");
   const [envioAberto, setEnvioAberto] = useState(true);
   const [resumo, setResumo] = useState<{ sla_dias: number; sla_data: string } | null>(null);
@@ -91,7 +112,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
   function payload() {
     const cli = unidade === CLIENTE_NOVO ? { unidade_id: null, cliente_avulso: clienteAvulso.trim() } : { unidade_id: unidade };
-    const base = { tipo, origem_id: origem, ...cli, finalidade, chamado_url: chamado.trim(), observacao: obs, prazo, itens: linhas() };
+    const base = { tipo, origem_id: origem, ...cli, finalidade, chamado_url: chamado.trim(), observacao: obs, ...(prazoIndef ? { prazo_indefinido: true } : { prazo, prazo_indefinido: false }), itens: linhas() };
     if (envio) return { ...base, endereco_indefinido: semEndereco, envio_remetente: end.remetente, envio_cep: end.cep, envio_rua: end.rua, envio_numero: end.numero,
       envio_complemento: end.complemento, envio_bairro: end.bairro, envio_cidade: end.cidade, envio_uf: end.uf, destinatario_documento: documento.trim() || null };
     if (separacao) return base; // sem endereço e sem técnico
@@ -118,13 +139,14 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     }
     if (faltaEnd && faltaEnd.length > 0) { setEnvioAberto(true); return void erro("Preencha os dados de envio: remetente, CEP, rua, número, cidade e UF (ou marque Endereço ainda não definido)."); }
     if (tipo === "separacao_retirada" && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
-    if ((!prazo || prazo < hojeSP()) && erro("Informe o prazo (de hoje em diante).")) return;
-    if (edicao) return void confirmar(); // edição: salva direto (o banco recalcula o SLA e o em compra)
+    if (chamadoUso && erro(`Já existe a solicitação #${chamadoUso.id} com esse chamado.`)) return;
+    if (!prazoIndef && (!prazo || prazo < hojeSP()) && erro("Informe o prazo (ou marque Prazo não definido).")) return;
     setOcupado(true);
     const { data, error } = await rpcSeguro("calcular_sla", { p_total: total() });
     setOcupado(false);
     if (error) return setMsg({ ok: false, texto: error.message });
     const r = (Array.isArray(data) ? data[0] : data) as { sla_dias: number; sla_data: string };
+    setConferi(false);
     setResumo(r);
   }
 
@@ -134,51 +156,113 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
       ? await rpcSeguro("editar_solicitacao", { p_solicitacao: edicao.id, p: payload() })
       : await rpcSeguro("criar_solicitacao", { p: payload() });
     setOcupado(false);
-    if (edicao) { if (error) return setMsg({ ok: false, texto: error.message }); return aoConcluir?.(); }
-    if (error) { setResumo(null); return setMsg({ ok: false, texto: error.message }); }
-    setResumo(null); setItens([]); setObs(""); setChamado(""); setPrazo(""); setTecnico(""); setTecnicoNome("");
+    // Erro: a confirmação continua aberta com a mensagem (o chamado repetido vira texto amigável).
+    if (error) { if (/chamado/i.test(error.message)) void checarChamado(chamado); return setMsg({ ok: false, texto: msgChamadoRepetido(error.message, chamado) }); }
+    if (edicao) { setResumo(null); return aoConcluir?.(); }
+    setResumo(null); setItens([]); setObs(""); setChamado(""); setPrazo(""); setPrazoIndef(false); setTecnico(""); setTecnicoNome("");
     setEnd({ remetente: "", cep: "", rua: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "" }); setSemEndereco(false);
     router.refresh();
     aoConcluir?.();
   }
 
-  if (resumo) {
+  // Tela de confirmação (mesmo visual do modal do card): o formulário continua montado embaixo, então
+  // "Voltar e corrigir" só fecha e mantém tudo preenchido.
+  const confirmacao = (() => {
+    if (!resumo) return null;
     const un = unidades.find((u) => u.id === unidade);
+    const cliente = un ? nomeUnidade(un) : unidade === CLIENTE_NOVO ? clienteAvulso.trim() : "-";
     const tec = tecnico === SEM_CADASTRO ? nomeTecnicoSemCadastro(tecnicoNome) : tecnicos.find((t) => t.id === tecnico)?.nome;
+    const num = numeroChamado(chamado);
+    const ls = linhas();
+    const compra = [...falta].map((k) => { const [pid, cond] = k.split("|"); const p = prod.get(Number(pid)); return p ? `${p.nome}${p.usa_chip ? ` (${CHIPS[cond] ?? cond})` : ""}` : ""; }).filter(Boolean);
+    const fecharConf = () => { if (!ocupado) setResumo(null); };
     return (
-      <div className="card grid gap-4 sm:grid-cols-3">
-        <div className="space-y-2 text-sm sm:col-span-2">
-          <h2 className="font-medium">Resumo da solicitação</h2>
-          <p><strong>{TIPOS[tipo]}</strong> · sai de {estoques.find((l) => l.id === origem)?.nome}</p>
-          <p>Cliente: <strong>{un ? nomeUnidade(un) : unidade === CLIENTE_NOVO ? `${clienteAvulso.trim()} (não cadastrado)` : "-"}</strong> · finalidade: <strong>{FINALIDADES[finalidade]}</strong></p>
-          <p>Chamado: {chamado.trim() || "-"}</p>
-          <ul className="list-disc pl-5">
-            {itens.filter((i) => i.produto_id !== "").map((i, k) => {
-              const p = prod.get(i.produto_id as number);
-              const kit = linhasKit(i, associados).filter((l) => l.on && l.qtd > 0).map((l) => `${l.qtd}× ${prod.get(l.produto_id)?.nome}`);
-              return <li key={k}>{i.quantidade}× {p?.nome}{p?.usa_chip && ` (${CHIPS[i.chip ?? "novo"]})`}{kit.length > 0 && <span className="text-slate-600"> · kit: {kit.join(", ")}</span>}</li>;
-            })}
-          </ul>
-          {envio ? (
-            <p>Envio: {semEndereco ? "endereço ainda não definido" : `${end.remetente} · ${end.rua}, ${end.numero}${end.complemento ? ` ${end.complemento}` : ""}${end.bairro ? ` - ${end.bairro}` : ""} · ${end.cidade}/${end.uf} · CEP ${end.cep}`}</p>
-          ) : separacao ? <p>Destino: definido depois da separação</p> : <p>Retira: <strong>{tec}</strong></p>}
-          <p>Prazo: <strong>{dataBR(prazo)}</strong></p>
-          {obs && <p className="text-slate-600">{obs}</p>}
-          {vaiCompra && <p className="font-medium text-amber-700">Esta solicitação vai para o fluxo de compra: falta estoque livre de algum item.</p>}
-          {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
-          <div className="flex gap-2">
-            <button type="button" className="btn" disabled={ocupado} onClick={confirmar}>{ocupado ? "Salvando..." : "Confirmar"}</button>
-            <button type="button" className="btn-sec" disabled={ocupado} onClick={() => setResumo(null)}>Voltar</button>
+      <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 animate-fade-in motion-reduce:animate-none sm:items-center sm:p-6" onClick={fecharConf}
+        onKeyDown={(e) => { if (e.key === "Escape") fecharConf(); }}>
+        <div role="dialog" aria-modal="true" aria-label="Confirmar solicitação" onClick={(e) => e.stopPropagation()}
+          className="flex h-full w-full flex-col bg-white text-base shadow-2xl animate-slide-up motion-reduce:animate-none sm:h-auto sm:max-h-[90vh] sm:max-w-5xl sm:animate-scale-in sm:rounded-xl">
+          <div className="flex-1 overflow-y-auto p-5 sm:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <BadgeSentido tipo={tipo} />
+                  <h2 className="text-2xl font-bold text-marinho-900">{cliente}
+                    {unidade === CLIENTE_NOVO && <span className="ml-1.5 rounded-full bg-slate-200 px-2 py-0.5 align-middle text-[11px] font-medium text-slate-600">não cadastrado</span>}</h2>
+                </div>
+                <p className="text-sm text-slate-600">{edicao ? `Editar solicitação #${edicao.id}` : "Nova solicitação"}{autor && ` · por ${autor}`} · sai de {estoques.find((l) => l.id === origem)?.nome ?? "-"}</p>
+              </div>
+              <ChamadoPilula url={chamado.trim() || null} grande />
+            </div>
+
+            {(compra.length > 0 || (envio && semEndereco)) && (
+              <div className="mt-4 space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="note">
+                {compra.length > 0 && <p><strong>Vai para Em compra</strong> (sem estoque livre): {compra.join(", ")}.</p>}
+                {envio && semEndereco && <p><strong>Endereço não definido:</strong> o envio fica aguardando o endereço.</p>}
+              </div>
+            )}
+
+            <div className="mt-5 grid gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <section>
+                <div className="mb-2 flex items-baseline justify-between gap-2">
+                  <h3 className="font-semibold text-marinho-900">Itens</h3>
+                  <span className="text-sm text-slate-600">{ls.length} {ls.length === 1 ? "item" : "itens"} · {total()} un.</span>
+                </div>
+                <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
+                  {itens.filter((i) => i.produto_id !== "").map((i, k) => {
+                    const p = prod.get(i.produto_id as number);
+                    const kit = linhasKit(i, associados).filter((l) => l.on && l.qtd > 0);
+                    return (
+                      <li key={k} className="px-3 py-2">
+                        <p><strong className="tabular-nums">{i.quantidade}×</strong> {p?.nome}{p?.usa_chip && <span className="text-slate-600"> ({CHIPS[i.chip ?? "novo"]})</span>}</p>
+                        {kit.map((l) => <p key={l.produto_id} className="pl-5 text-slate-600"><span className="tabular-nums">{l.qtd}×</span> {prod.get(l.produto_id)?.nome}</p>)}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              <aside className="space-y-3">
+                <Bloco icone="relogio" titulo="Prazos">
+                  <p>Prazo {prazoIndef ? <em className="text-slate-500">não definido</em> : <strong>{dataBR(prazo)}</strong>}</p>
+                  <p>SLA previsto {resumo.sla_dias} {resumo.sla_dias === 1 ? "dia útil" : "dias úteis"} · até <strong>{dataBR(resumo.sla_data)}</strong></p>
+                </Bloco>
+                <Bloco icone="alvo" titulo="Finalidade"><p>{FINALIDADES[finalidade] ?? "-"}</p></Bloco>
+                {envio ? (
+                  <Bloco icone="caminhao" titulo="Entrega">
+                    {semEndereco ? <p className="text-amber-700">Endereço ainda não definido</p> : (
+                      <address className="not-italic leading-relaxed">
+                        <span className="block font-medium">{end.remetente}</span>
+                        <span className="block">{[end.rua, end.numero].filter(Boolean).join(", ")}{end.complemento && ` - ${end.complemento}`}</span>
+                        {end.bairro && <span className="block">{end.bairro}</span>}
+                        <span className="block">{[end.cidade, end.uf].filter(Boolean).join("/")}{end.cep && ` · CEP ${end.cep}`}</span>
+                      </address>
+                    )}
+                    {documento.trim() && <p className="mt-1">CPF/CNPJ {documento.trim()}</p>}
+                  </Bloco>
+                ) : separacao ? (
+                  <Bloco icone="caminhao" titulo="Entrega"><p className="text-slate-600">Destino definido depois da separação</p></Bloco>
+                ) : <Bloco icone="pessoa" titulo="Retirada"><p>{tec}</p></Bloco>}
+                {obs.trim() && <Bloco icone="nota" titulo="Observação"><p className="whitespace-pre-line">{obs}</p></Bloco>}
+              </aside>
+            </div>
+          </div>
+          <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-5 py-3 sm:rounded-b-xl">
+            {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-marinho-900">
+                <input type="checkbox" className="h-4 w-4" checked={conferi} onChange={(e) => setConferi(e.target.checked)} autoFocus />
+                {chamado.trim() ? <>Conferi o número do chamado <span className="font-mono">{num ?? chamado.trim()}</span></> : "Esta solicitação não tem chamado"}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-sec" disabled={ocupado} onClick={fecharConf}>Voltar e corrigir</button>
+                <button type="button" className="btn" disabled={ocupado || !conferi} onClick={confirmar}>
+                  {ocupado ? "Enviando..." : edicao ? "Confirmar alterações" : "Confirmar e enviar"}</button>
+              </div>
+            </div>
           </div>
         </div>
-        <aside className="h-fit rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-          <p className="text-xs text-slate-500">SLA ({total()} itens com o kit)</p>
-          <p className="text-lg font-semibold text-marinho-900">{resumo.sla_dias} {resumo.sla_dias === 1 ? "dia útil" : "dias úteis"}</p>
-          <p>até {dataBR(resumo.sla_data)}</p>
-        </aside>
       </div>
     );
-  }
+  })();
 
   return (
     <form onSubmit={abrirResumo} noValidate className="card space-y-4">
@@ -215,7 +299,13 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
       </div>
 
       <label className="block text-sm">Link do chamado no Jira (opcional)
-        <input className="campo mt-1" value={chamado} onChange={(e) => setChamado(e.target.value)} placeholder="https://.../browse/HW-5698" />
+        <input className={`campo mt-1 ${chamadoUso ? "border-marca-500 ring-1 ring-marca-500" : ""}`} value={chamado} onChange={(e) => setChamado(e.target.value)}
+          onBlur={() => void checarChamado(chamado)} placeholder="https://.../browse/HW-5698" aria-invalid={!!chamadoUso} />
+        {chamadoUso && (
+          <span className="mt-1 block text-sm font-medium text-marca-700" role="alert">
+            Já existe a solicitação #{chamadoUso.id} com esse chamado · <a className="underline" href={`/solicitacoes?q=${chamadoUso.id}`} target="_blank" rel="noreferrer">abrir</a>
+          </span>
+        )}
       </label>
 
       <div className="space-y-2">
@@ -262,19 +352,26 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
         </div>
       )}
 
-      <label className="block text-sm sm:w-1/2">Prazo{separacao ? "" : ` (${envio ? "envio" : "retirada"})`}
-        <input type="date" className="campo mt-1" value={prazo} min={hojeSP()} onChange={(e) => setPrazo(e.target.value)} required />
-      </label>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <label className="block text-sm sm:w-1/2">Prazo{separacao ? "" : ` (${envio ? "envio" : "retirada"})`}
+          <input type="date" className="campo mt-1 disabled:bg-slate-100 disabled:text-slate-400" value={prazo} min={hojeSP()} disabled={prazoIndef}
+            onChange={(e) => setPrazo(e.target.value)} required={!prazoIndef} />
+        </label>
+        <label className="flex items-center gap-2 pb-2 text-sm">
+          <input type="checkbox" checked={prazoIndef} onChange={(e) => { setPrazoIndef(e.target.checked); if (e.target.checked) setPrazo(""); }} /> Prazo não definido
+        </label>
+      </div>
       <label className="block text-sm">Observação
         <textarea className="campo mt-1" rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
       </label>
       {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
       {edicao ? (
         <div className="flex gap-2">
-          <button className="btn" disabled={ocupado}>{ocupado ? "Salvando..." : "Salvar alterações"}</button>
+          <button className="btn" disabled={ocupado || !!chamadoUso}>{ocupado && !resumo ? "Calculando..." : "Salvar alterações"}</button>
           <button type="button" className="btn-sec" disabled={ocupado} onClick={edicao.cancelar}>Cancelar</button>
         </div>
-      ) : <button className="btn" disabled={ocupado}>Enviar</button>}
+      ) : <button className="btn" disabled={ocupado || !!chamadoUso}>Enviar</button>}
+      {confirmacao}
     </form>
   );
 }

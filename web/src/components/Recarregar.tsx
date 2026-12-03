@@ -15,7 +15,12 @@ export function Recarregar({ tabelas }: { tabelas: string[] }) {
   const [ok, setOk] = useState(false);
   const antes = useRef(false);
   const atualizar = () => iniciar(() => { router.refresh(); });
-  useAtualizacaoAutomatica(tabelas, atualizar);
+  // Automático: se já tem um refresh em andamento, não empilha outro; faz um só quando ele terminar.
+  const emCurso = useRef(false);
+  const deNovo = useRef(false);
+  emCurso.current = pendente;
+  useAtualizacaoAutomatica(tabelas, () => { if (emCurso.current) deNovo.current = true; else atualizar(); });
+  useEffect(() => { if (!pendente && deNovo.current) { deNovo.current = false; atualizar(); } }, [pendente]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setInterval(() => setAgora(Date.now()), 5000); return () => clearInterval(t); }, []);
   // Terminou de atualizar: marca a hora e mostra o check por um instante.
   useEffect(() => {

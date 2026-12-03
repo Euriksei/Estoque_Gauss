@@ -1,11 +1,17 @@
+import { cache } from "react";
 import { supabaseServer } from "@/lib/supabase/server";
 import type { Associado, Local, Produto, Tecnico, Unidade, Usuario, Visao } from "@/lib/types";
 export { nomeUnidade } from "@/lib/types";
 
-export async function getUsuario(): Promise<Usuario | null> {
+// cache() do React: dentro do mesmo request (layout + página), cada função roda uma vez só.
+// Usuário autenticado (getUser vai à rede no Auth): o layout e a página usam o mesmo resultado.
+export const getAuthUser = cache(async () => (await supabaseServer().auth.getUser()).data.user);
+
+export const getUsuario = cache(async (): Promise<Usuario | null> => {
   const sb = supabaseServer();
-  const { data: auth } = await sb.auth.getUser();
-  if (!auth.user) return null;
+  const user = await getAuthUser();
+  if (!user) return null;
+  const auth = { user };
   const [{ data }, { data: visao }] = await Promise.all([
     sb.from("usuario").select("*").eq("id", auth.user.id).maybeSingle(),
     sb.from("minha_visualizacao").select("*").maybeSingle(),
@@ -15,10 +21,10 @@ export async function getUsuario(): Promise<Usuario | null> {
   // O banco (fn_perfil, RLS, RPCs) já segue o perfil efetivo; a tela usa o mesmo, vindo de minha_visualizacao.
   const v = (visao as Visao | null) ?? null;
   return { ...usuario, perfil: v?.perfil ?? usuario.perfil, visao: v };
-}
+});
 
 // Locais que o usuário pode movimentar (espelha fn_pode_operar_local do banco).
-export async function getLocais(usuario: Usuario) {
+export const getLocais = cache(async (usuario: Usuario) => {
   const sb = supabaseServer();
   const { data } = await sb.from("local").select("*, tecnico(nome, vinculo, usuario_id)").eq("ativo", true).order("nome");
   const todos = (data ?? []) as unknown as Local[];
@@ -33,9 +39,9 @@ export async function getLocais(usuario: Usuario) {
     operaveis = todos.filter((l) => ids.has(l.id));
   }
   return { todos, operaveis };
-}
+});
 
-export async function getCatalogo() {
+export const getCatalogo = cache(async () => {
   const sb = supabaseServer();
   const [p, u, a] = await Promise.all([
     sb.from("produto").select("*, categoria(nome)").eq("ativo", true).order("nome"),
@@ -51,10 +57,10 @@ export async function getCatalogo() {
     // Só associados entre itens ativos (as cases e suportes antigos podem ficar inativos).
     associados: ((a.data ?? []) as Associado[]).filter((x) => ativos.has(x.produto_id) && ativos.has(x.associado_id)),
   };
-}
+});
 
 
-export async function getTecnicos() {
+export const getTecnicos = cache(async () => {
   const { data } = await supabaseServer().from("tecnico").select("*").order("nome");
   return (data ?? []) as Tecnico[];
-}
+});

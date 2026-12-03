@@ -1854,3 +1854,123 @@ select cancelar_solicitacao(:c44);
 select editar_solicitacao(:c44, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))));
 \set ON_ERROR_STOP on
+
+\echo '--- 45. Ajustes 17: prazo não definido, chamado único, desempenho'
+select 'chave: ' || concat_ws(' | ', fn_chamado_chave('https://gauss.atlassian.net/browse/hw-9760?atlOrigin=eyJ1-23'),
+         fn_chamado_chave('https://gauss.atlassian.net/jira/software/projects/HW/boards/1?selectedIssue=HW-9761'),
+         fn_chamado_chave('  hw-9762 '), fn_chamado_chave('https://gauss.atlassian.net/servicedesk/customer/portal/2/HW-9763'),
+         fn_chamado_chave('https://outro.com/x'), coalesce(fn_chamado_chave('  '), 'null'));
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo_indefinido',true,
+  'chamado_url','https://gauss.atlassian.net/browse/HW-9760',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as p45 \gset
+select 'prazo indefinido: prazo=' || coalesce(prazo::text, 'null') || ' indef=' || prazo_indefinido || ' chave=' || chamado_chave || ' sla=' || sla_dias
+  from solicitacao_acoes where id = :p45;
+\set ON_ERROR_STOP off
+\echo '--- sem prazo e sem a caixinha (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- mesmo chamado em outra solicitação (deve falhar)'
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'chamado_url','https://gauss.atlassian.net/jira/software/projects/HW/boards/1?selectedIssue=hw-9760',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\set ON_ERROR_STOP on
+select 'em uso: ' || (select count(*) from chamado_em_uso('HW-9760') where id = :p45) || ' ignorando a própria: ' || (select count(*) from chamado_em_uso('hw-9760', :p45))
+       || ' livre: ' || (select count(*) from chamado_em_uso('HW-1'));
+\echo '--- editar mantendo o próprio chamado (ok) e com prazo'
+select editar_solicitacao(:p45, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'chamado_url','https://gauss.atlassian.net/browse/HW-9760?x=1',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+select 'editada: prazo=' || (prazo = :'hoje26'::date) || ' indef=' || prazo_indefinido from solicitacao where id = :p45;
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'chamado_url','https://gauss.atlassian.net/browse/HW-9799',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1)))) as q45 \gset
+\set ON_ERROR_STOP off
+\echo '--- editar para um chamado de outra solicitação (deve falhar)'
+select editar_solicitacao(:q45, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'chamado_url','https://gauss.atlassian.net/browse/HW-9760',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+\echo '--- gravar direto um chamado repetido (o índice único barra)'
+reset role;
+update solicitacao set chamado_url = 'https://gauss.atlassian.net/browse/HW-9760' where id = :q45;
+set role authenticated;
+\set ON_ERROR_STOP on
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select cancelar_solicitacao(:p45);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select 'cancelada libera: ' || (select count(*) from chamado_em_uso('HW-9760'));
+select editar_solicitacao(:q45, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'chamado_url','https://gauss.atlassian.net/browse/HW-9760',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1))));
+select 'depois de cancelar: ' || chamado_chave from solicitacao where id = :q45;
+
+\echo '--- definir destino (retirada) com prazo não definido'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:q45);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :q45;
+select concluir_separacao(:q45);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+\set ON_ERROR_STOP off
+\echo '--- retirada sem prazo e sem a caixinha (deve falhar)'
+select definir_destino(:q45, 'retirada', :ze23);
+\set ON_ERROR_STOP on
+select definir_destino(:q45, 'retirada', :ze23, p_prazo_indefinido => true);
+select 'retirada: ' || status || ' prazo=' || coalesce(prazo::text, 'null') || ' indef=' || prazo_indefinido from solicitacao_acoes where id = :q45;
+select 'trajeto destino: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :q45 and evento = 'destino_definido';
+
+\echo '--- chamados repetidos ao rodar o arquivo: avisa e não cria o índice'
+reset role;
+drop index solicitacao_chamado_unico;
+update solicitacao set chamado_url = 'https://gauss.atlassian.net/browse/HW-9760' where id = (select max(id) from solicitacao where status <> 'cancelada' and id <> :q45);
+\ir ../atualizar_ajustes17.sql
+select 'índice com repetidos: ' || (to_regclass('public.solicitacao_chamado_unico') is not null);
+update solicitacao set chamado_url = null where id = (select max(id) from solicitacao where status <> 'cancelada' and id <> :q45);
+\ir ../atualizar_ajustes17.sql
+select 'índice sem repetidos: ' || (to_regclass('public.solicitacao_chamado_unico') is not null);
+
+\echo '--- desempenho: as views dão o mesmo resultado das funções (por perfil)'
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select '0a: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'b1: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false) \gset
+select 'b2: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select 'e1: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select 'f3: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000d1',false) \gset
+select 'd1: diferenças=' || count(*) filter (where a.itens_faltando is distinct from fn_itens_faltando(s) or a.itens_sem_estoque is distinct from fn_itens_sem_estoque(s)
+         or a.pode_cancelar is distinct from fn_pode_cancelar(s) or a.pode_editar is distinct from fn_pode_editar_solicitacao(s)
+         or a.pode_editar_envio is distinct from fn_pode_editar_envio(s) or a.pode_aceitar is distinct from (s.status::text = 'aberta'
+            and fn_perfil()::text in ('admin','operador') and fn_pode_operar_local(fn_local_responsavel(s))))
+       || ' em_compra=' || count(*) filter (where a.itens_faltando <> '[]') || ' (de ' || count(*) || ')'
+  from solicitacao_acoes a join solicitacao s on s.id = a.id;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'saldo operador: ' || count(*) filter (where not fn_pode_ver_local(local_id)) || ' fora do que vê' from saldo;

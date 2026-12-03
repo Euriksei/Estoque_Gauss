@@ -2,6 +2,7 @@ import { ChamadoPilula } from "@/components/ChamadoPilula";
 import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ChecklistItens } from "@/components/ChecklistItens";
 import { ObsEstoque } from "@/components/ObsEstoque";
+import { BadgeSentido, Bloco } from "@/components/BlocosPedido";
 import { hojeSP, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
@@ -16,28 +17,6 @@ const BADGE: Record<string, string> = {
   em_compra: "bg-yellow-100 text-yellow-900", separado: "bg-teal-100 text-teal-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
-
-// Envio ou retirada, para reconhecer o card à primeira vista.
-const SENTIDO: Record<string, "envio" | "retirada" | "separacao" | "transferencia"> = {
-  envio_dispositivo: "envio", enviar_cliente: "envio", enviar_dedicado: "envio",
-  separacao_retirada: "retirada", separacao: "separacao", retirar_dedicado: "retirada", transferencia: "transferencia", legado: "transferencia",
-};
-function BadgeSentido({ tipo }: { tipo: string }) {
-  const k = SENTIDO[tipo] ?? "transferencia";
-  const estilo = k === "envio" ? "bg-sky-600 text-white" : k === "retirada" ? "bg-orange-500 text-white" : k === "separacao" ? "bg-teal-600 text-white" : "bg-slate-600 text-white";
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-bold ${estilo}`}>
-      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-        {k === "envio" ? <><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7z" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>
-          : k === "retirada" ? <><circle cx="9" cy="6" r="2.5" /><path d="M5 21v-6a4 4 0 0 1 8 0v6" /><path d="M15 12h6v7h-6z" /></>
-          : k === "separacao" ? <><path d="M3 8l9-4 9 4-9 4z" /><path d="M3 8v8l9 4 9-4V8" /><path d="M12 12v8" /></>
-          : <><path d="M4 8h13l-3-3" /><path d="M20 16H7l3 3" /></>}
-      </svg>
-      {k === "envio" ? "Envio" : k === "retirada" ? "Retirada" : k === "separacao" ? "Separação" : "Transferência"}
-    </span>
-  );
-}
-
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
@@ -134,7 +113,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           {acaoCard}{seloSituacao}</span>
       </div>
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-        {s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
+        {s.prazo_indefinido ? <span>Prazo <em className="text-slate-500">não definido</em></span> : s.prazo && <span>Prazo <strong>{dataBR(s.prazo)}</strong></span>}
         {s.sla_dias != null && <span>SLA <strong>{s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}</strong></span>}
         {responsavel !== undefined && <span className="inline-flex items-center gap-1">Responsável {nomeResp}</span>}
         <span>{totalTxt}</span>
@@ -165,7 +144,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   const encerrada = ["atendida", "cancelada", "encerrada_parcial"].includes(situacao);
   // O SLA mede a separação: com separado_em, compara a data da separação; sem ela, compara hoje.
   const slaAtrasado = !!s.sla_data && (separadoEm ? separadoEm.slice(0, 10) > s.sla_data : !encerrada && hojeSP() > s.sla_data);
-  const prazoAtrasado = !!s.prazo && !encerrada && hojeSP() > s.prazo;
+  const prazoAtrasado = !s.prazo_indefinido && !!s.prazo && !encerrada && hojeSP() > s.prazo;
   const retira = s.retirada_tecnico_id ? nomeTecnico?.get(s.retirada_tecnico_id) ?? "técnico" : nomeTecnicoSemCadastro(s.retirada_tecnico_nome);
 
   const corpo = (
@@ -200,9 +179,9 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
       </section>
 
       <aside className="space-y-3">
-        {(s.prazo || s.sla_dias != null) && (
+        {(s.prazo || s.prazo_indefinido || s.sla_dias != null) && (
           <Bloco icone="relogio" titulo="Prazos">
-            {s.prazo && <p>Prazo <strong className={prazoAtrasado ? "text-marca-700" : ""}>{dataBR(s.prazo)}{prazoAtrasado && " (atrasado)"}</strong></p>}
+            {s.prazo_indefinido ? <p>Prazo <em className="text-slate-500">não definido</em></p> : s.prazo && <p>Prazo <strong className={prazoAtrasado ? "text-marca-700" : ""}>{dataBR(s.prazo)}{prazoAtrasado && " (atrasado)"}</strong></p>}
             {s.sla_dias != null && <p>SLA {s.sla_dias} {s.sla_dias === 1 ? "dia útil" : "dias úteis"}{s.sla_data && <> · até <strong className={slaAtrasado ? "text-marca-700" : ""}>{dataBR(s.sla_data).slice(0, 5)}{slaAtrasado && " (atrasado)"}</strong></>}</p>}
             {situacao === "em_producao" && atrasada && <p className="text-marca-700">Prazo de produção vencido</p>}
           </Bloco>
@@ -247,26 +226,5 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
     <CardVisualizacao className={`card border-l-4 text-sm ${FAIXA[situacao] ?? "border-l-slate-300"} ${souResponsavel ? "ring-2 ring-marca-500" : ""}`}
       dados={{ pedido: String(s.id), minha: souResponsavel ? "1" : "0" }} titulo={`${TIPOS_PEDIDO[s.tipo] ?? s.tipo} #${s.id}`}
       solicitacaoId={s.id} cliente={para} cabecalho={cabecalho} cabecalhoModal={cabecalhoModal} corpo={corpo} rodape={children} />
-  );
-}
-
-// Bloco do painel de informações do modal: título pequeno com ícone.
-const ICONES: Record<string, React.ReactNode> = {
-  relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-  pessoa: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
-  alvo: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" /></>,
-  caminhao: <><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7z" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
-  nota: <><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
-  doc: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></>,
-  caixa: <><path d="M3 8l9-4 9 4-9 4z" /><path d="M3 8v8l9 4 9-4V8" /><path d="M12 12v8" /></>,
-};
-function Bloco({ icone, titulo, children }: { icone: string; titulo: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>{ICONES[icone]}</svg>{titulo}
-      </p>
-      <div className="space-y-0.5 text-sm text-slate-800">{children}</div>
-    </div>
   );
 }

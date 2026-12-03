@@ -120,6 +120,7 @@ export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico
   const [tec, setTec] = useState<number | "">("");
   const [nome, setNome] = useState("");
   const [prazo, setPrazo] = useState("");
+  const [indef, setIndef] = useState(false); // "Prazo não definido" (p_prazo_indefinido)
   const [end, setEnd] = useState<Record<string, string>>(VAZIO_END);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
@@ -131,14 +132,15 @@ export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico
     if (ocupado) return;
     if (!destino) return setErro("Escolha Retirada ou Envio.");
     if (destino === "retirada" && tec === "") return setErro("Informe o técnico que vai retirar (ou marque Técnico não cadastrado).");
-    if (destino === "retirada" && !prazo) return setErro("Informe o prazo da retirada.");
+    if (destino === "retirada" && !prazo && !indef) return setErro("Informe o prazo da retirada (ou marque Prazo não definido).");
     const falta = (["envio_remetente", "envio_cep", "envio_rua", "envio_numero", "envio_cidade", "envio_uf"] as const).filter((k) => !end[k].trim());
     if (destino === "envio" && falta.length) return setErro("Preencha o endereço de envio: remetente, CEP, rua, número, cidade e UF.");
     setOcupado(true); setErro("");
     const endereco = Object.fromEntries(Object.entries(end).map(([k, v]) => [k, v.trim() || null]));
+    const pz = indef ? { p_prazo: null, p_prazo_indefinido: true } : { p_prazo: prazo || null };
     const { error } = await rpcSeguro("definir_destino", destino === "retirada"
-      ? { p_solicitacao: id, p_destino: "retirada", p_tecnico_id: semCadastro ? null : tec, p_tecnico_nome: semCadastro ? nome.trim() || null : null, p_tecnico_nao_cadastrado: semCadastro, p_prazo: prazo }
-      : { p_solicitacao: id, p_destino: "envio", p_prazo: prazo || null, p_endereco: endereco });
+      ? { p_solicitacao: id, p_destino: "retirada", p_tecnico_id: semCadastro ? null : tec, p_tecnico_nome: semCadastro ? nome.trim() || null : null, p_tecnico_nao_cadastrado: semCadastro, ...pz }
+      : { p_solicitacao: id, p_destino: "envio", ...pz, p_endereco: endereco });
     setOcupado(false);
     if (error) return setErro(error.message);
     setAberto(false);
@@ -152,6 +154,9 @@ export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico
       <span className="block text-base font-semibold text-marinho-900">{rotulo}</span>
       <span className="block text-xs text-slate-600">{dica}</span>
     </button>
+  );
+  const caixaIndef = (
+    <label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={indef} onChange={(e) => { setIndef(e.target.checked); if (e.target.checked) setPrazo(""); }} /> Prazo não definido</label>
   );
   const campos: [string, string, string][] = [["envio_cep", "CEP", ""], ["envio_remetente", "Remetente (quem recebe)", "sm:col-span-2"], ["envio_uf", "UF", ""],
     ["envio_rua", "Rua", "sm:col-span-2"], ["envio_numero", "Número", ""], ["envio_complemento", "Complemento (opcional)", ""],
@@ -176,7 +181,8 @@ export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico
             </select>
           </label>
           {semCadastro && <label>Nome (opcional)<input className="campo mt-1 w-48" value={nome} onChange={(e) => setNome(e.target.value)} /></label>}
-          <label>Prazo da retirada<input type="date" className="campo mt-1 w-auto" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+          <label>Prazo da retirada<input type="date" className="campo mt-1 w-auto disabled:bg-slate-100 disabled:text-slate-400" value={prazo} disabled={indef} onChange={(e) => setPrazo(e.target.value)} /></label>
+          {caixaIndef}
         </div>
       )}
       {destino === "envio" && (
@@ -190,7 +196,8 @@ export function DefinirDestino({ id, tecnicos }: { id: number; tecnicos: Tecnico
                 onChange={(e) => setEnd({ ...end, [k]: k === "envio_uf" ? e.target.value.toUpperCase() : k === "envio_cep" ? cep.mudou(e.target.value) : e.target.value })} />
             </label>
           ))}
-          <label className="text-xs sm:col-span-2">Prazo do envio (opcional)<input type="date" className="campo" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+          <label className="text-xs sm:col-span-2">Prazo do envio (opcional)<input type="date" className="campo disabled:bg-slate-100 disabled:text-slate-400" value={prazo} disabled={indef} onChange={(e) => setPrazo(e.target.value)} /></label>
+          <div className="flex items-end sm:col-span-2">{caixaIndef}</div>
         </div>
       )}
       {erro && <p className="text-marca-700">{erro}</p>}

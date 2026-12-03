@@ -28,7 +28,7 @@ export default async function Editar({ params }: { params: { id: string } }) {
 
   const inicial = {
     tipo: s.tipo, origem_id: s.origem_id, unidade_id: s.unidade_id, cliente_avulso: s.cliente_avulso ?? null, finalidade: s.finalidade ?? null,
-    chamado_url: s.chamado_url, prazo: s.prazo ?? null, observacao: s.observacao, endereco_indefinido: !!s.endereco_indefinido,
+    chamado_url: s.chamado_url, prazo: s.prazo ?? null, prazo_indefinido: !!s.prazo_indefinido, observacao: s.observacao, endereco_indefinido: !!s.endereco_indefinido,
     documento: s.destinatario_documento ?? null,
     end: { remetente: s.envio_remetente ?? "", cep: s.envio_cep ?? "", rua: s.envio_rua ?? "", numero: s.envio_numero ?? "", complemento: s.envio_complemento ?? "",
       bairro: s.envio_bairro ?? "", cidade: s.envio_cidade ?? "", uf: s.envio_uf ?? "" },
@@ -40,7 +40,7 @@ export default async function Editar({ params }: { params: { id: string } }) {
         <h1 className="text-xl font-bold text-marinho-900">Editar solicitação #{id}</h1>
         {voltar}
       </div>
-      <EditarSolicitacao id={id} inicial={inicial}
+      <EditarSolicitacao id={id} inicial={inicial} autor={usuario.nome}
         linhas={s.solicitacao_item.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, condicao: i.condicao }))} produtos={cat.produtos} associados={cat.associados} unidades={cat.unidades}
         estoques={todos.filter((l) => l.tipo === "estoque")} tecnicos={tecnicos.filter((t) => t.ativo)} saldo={(saldo.data ?? []) as SaldoLivre[]} />
     </div>

@@ -12,6 +12,8 @@ export const AJUDA = {
         <li><strong>Pendentes:</strong> a solicitação aguarda a equipe de estoque aceitar. Quem aceita vira o responsável. Qualquer operador pode assumir ou trocar o responsável clicando no nome dele.</li>
         <li><strong>Em compra:</strong> se faltar algum item no estoque, a solicitação fica nesta etapa e volta sozinha para Pendentes quando tudo tiver estoque. O administrador, o líder de estoque ou o operador pode aceitá-la antes: separe o que tem (os itens sem estoque aparecem com o aviso &apos;sem estoque&apos;) e use <strong>Encerrar parcialmente</strong>.</li>
         <li>Enquanto ninguém aceitou, quem abriu (ou o administrador) pode editar a solicitação.</li>
+        <li>Antes de gravar, uma tela de confirmação mostra tudo; marque &quot;Conferi o número do chamado&quot; para liberar o envio. Um chamado só pode estar em uma solicitação (a cancelada libera).</li>
+        <li>Sem data combinada, marque &quot;Prazo não definido&quot;: o prazo fica em branco e não conta atraso (o SLA da separação continua valendo).</li>
         <li>Toda solicitação de envio precisa do endereço de entrega; se foi criada com &apos;Endereço ainda não definido&apos;, ele é pedido na conclusão.</li>
       </ul>
     </>,

@@ -18,9 +18,11 @@ export async function middleware(req: NextRequest) {
       },
     },
   );
-  const { data } = await supabase.auth.getUser();
+  // getClaims: confere o JWT localmente (chaves assimétricas) e só vai à rede quando precisa renovar a sessão
+  // ou quando o projeto ainda usa o segredo legado (aí faz o mesmo que o getUser). As páginas validam o usuário de novo.
+  const { data } = await supabase.auth.getClaims();
   const livre = ["/login", "/auth/confirm"].some((p) => req.nextUrl.pathname.startsWith(p));
-  if (!data.user && !livre) {
+  if (!data?.claims?.sub && !livre) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);

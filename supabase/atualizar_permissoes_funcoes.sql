@@ -41,9 +41,11 @@ declare
     'public.confirmar_retirada(bigint,integer,text,boolean)', 'public.voltar_etapa(bigint,text)',
     'public.marcar_nf_solicitada(bigint,boolean)',
     'public.concluir_separacao_parcial(bigint,text)', 'public.retomar_restante(bigint)',
-    'public.fn_itens_sem_estoque(public.solicitacao)', 'public.definir_destino(bigint,text,integer,text,boolean,date,jsonb)',
+    'public.fn_itens_sem_estoque(public.solicitacao)', 'public.definir_destino(bigint,text,integer,text,boolean,date,jsonb,boolean)',
     'public.salvar_obs_estoque(bigint,text)',
-    'public.editar_solicitacao(bigint,jsonb)', 'public.fn_pode_editar_solicitacao(public.solicitacao)'];
+    'public.editar_solicitacao(bigint,jsonb)', 'public.fn_pode_editar_solicitacao(public.solicitacao)',
+    'public.chamado_em_uso(text,bigint)', 'public.fn_chamado_chave(text)', 'public.fn_locais_visiveis()',
+    'public.fn_locais_operaveis()', 'public.fn_livre_pedidos()'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

@@ -83,7 +83,7 @@ export type Pedido = {
   id: number; tipo: string; status: string; origem_id: number | null; destino_id: number | null; unidade_id: number | null;
   chamado_url: string | null; observacao: string | null; finalidade?: string | null; prazo_producao: string | null; movimentacao_id: number | null; criado_em: string;
   criador: { nome: string } | null;
-  prazo?: string | null; sla_dias?: number | null; sla_data?: string | null; endereco_indefinido?: boolean | null;
+  prazo?: string | null; prazo_indefinido?: boolean | null; sla_dias?: number | null; sla_data?: string | null; endereco_indefinido?: boolean | null;
   envio_remetente?: string | null; envio_cep?: string | null; envio_rua?: string | null; envio_numero?: string | null; envio_complemento?: string | null;
   envio_bairro?: string | null; envio_cidade?: string | null; envio_uf?: string | null; retirada_tecnico_id?: number | null; retirada_tecnico_nome?: string | null;
   cliente_avulso?: string | null; tecnico_nao_cadastrado?: boolean | null; destinatario_documento?: string | null;
@@ -103,7 +103,7 @@ export type AcoesPedido = { id: number; situacao: string; pode_aceitar: boolean;
   pode_definir_destino?: boolean; origem_separacao?: boolean; itens_sem_estoque?: ItemFaltando[] | null;
   obs_estoque?: string | null; obs_estoque_por_nome?: string | null; obs_estoque_em?: string | null; pode_editar_obs_estoque?: boolean; pode_editar?: boolean };
 // Colunas do select de pedidos (o criador é solicitacao.tecnico_id, nome antigo da coluna).
-export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
+export const SELECT_PEDIDO = "id,tipo,status,origem_id,destino_id,unidade_id,chamado_url,observacao,finalidade,prazo_producao,movimentacao_id,criado_em,prazo,prazo_indefinido,sla_dias,sla_data,endereco_indefinido,envio_remetente,envio_cep,envio_rua,envio_numero,envio_complemento,envio_bairro,envio_cidade,envio_uf,retirada_tecnico_id,retirada_tecnico_nome,cliente_avulso,tecnico_nao_cadastrado,destinatario_documento, criador:usuario!solicitacao_tecnico_id_fkey(nome), solicitacao_item(id,produto_id,quantidade,condicao,reservar_para_unidade_id,reservado_unidade_id,separado,atendido, produto(nome,usa_chip)), solicitacao_dedicado(unidade_id)";
 
 export const PERFIS: Record<Perfil, string> = {
   admin: "Administrador",
@@ -142,3 +142,16 @@ export const TECNICO_NAO_CADASTRADO = -1; // técnico sem cadastro: o nome é op
 export const OPCAO_CLIENTE_NOVO = { value: CLIENTE_NOVO, label: "+ Cliente novo (não cadastrado)" };
 // Rótulo do técnico sem cadastro (histórico, card, trajeto).
 export const nomeTecnicoSemCadastro = (nome?: string | null) => (nome?.trim() ? `${nome.trim()} (sem cadastro)` : "Técnico não cadastrado");
+
+// Número do chamado no Jira (ex.: HW-9760) tirado da URL ou do texto, em maiúsculas (igual à chamado_chave do banco).
+export function numeroChamado(url: string | null | undefined): string | null {
+  const t = (url ?? "").trim();
+  if (!t) return null;
+  return t.match(/[A-Za-z][A-Za-z0-9]*-\d+/)?.[0].toUpperCase() ?? null;
+}
+// Erro de chamado repetido (23505 ou o índice solicitacao_chamado_unico numa corrida) vira a mensagem amigável.
+export function msgChamadoRepetido(msg: string, chamado: string): string {
+  if (!/solicitacao_chamado_unico|duplicate key/i.test(msg)) return msg;
+  const n = numeroChamado(chamado);
+  return `Já existe uma solicitação com o chamado${n ? ` ${n}` : ""}.`;
+}
