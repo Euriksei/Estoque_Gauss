@@ -2103,3 +2103,137 @@ set role authenticated;
 \echo '--- trocar linha já entregue, com a solicitação em produção (deve falhar)'
 select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :m46), :f650);
 \set ON_ERROR_STOP on
+
+\echo '--- 47. Ajustes 19: a troca leva o kit; o admin edita em produção'
+select (select id from produto where nome='MDVR 3404') as m34, (select id from produto where nome='MDVR 5404') as m54,
+       (select id from produto where nome='Chicote MDVR') as chm, (select id from produto where nome='Extensão cameras MDVR') as ext,
+       (select id from produto where nome='Antena GPS') as gps, (select id from produto where nome='Antena GSM Macho') as gsm,
+       (select id from produto where nome='Tablet Samsung') as tsa, (select id from produto where nome='Tablet Multilaser') as tml,
+       (select id from produto where nome='Case Tablet 10 pinos') as k10 \gset
+reset role;
+-- O 5404 ganha um periférico só dele, para testar o que entra.
+insert into item_associado (produto_id, associado_id, quantidade) values (:m54, :ext, 1) on conflict do nothing;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select registrar_movimentacao(jsonb_build_object('tipo','ENTRADA_COMPRA','local_id',:n23,'numero_nf','NF47','itens',jsonb_build_array(
+  jsonb_build_object('produto_id',:m34,'condicao','vivo','quantidade',5), jsonb_build_object('produto_id',:m54,'condicao','vivo','quantidade',5),
+  jsonb_build_object('produto_id',:chm,'quantidade',5), jsonb_build_object('produto_id',:ext,'quantidade',5),
+  jsonb_build_object('produto_id',:gps,'quantidade',10), jsonb_build_object('produto_id',:gsm,'quantidade',10)))) is not null as entrada;
+select salvar_grupo_equivalencia(null, 'MDVR') as gm \gset
+select definir_grupo_produto(:m34, :gm), definir_grupo_produto(:m54, :gm);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+-- 2 MDVR 3404 com o kit (2 GPS, 2 GSM, 2 Chicote) e mais 1 Chicote MDVR avulso.
+select criar_solicitacao(jsonb_build_object('tipo','separacao_retirada','retirada_tecnico_id',:ze23,'origem_id',:n23,'unidade_id',:uk,
+  'finalidade','manutencao','prazo',:'hoje26','itens',jsonb_build_array(
+    jsonb_build_object('produto_id',:m34,'condicao','vivo','quantidade',2), jsonb_build_object('produto_id',:gps,'quantidade',2),
+    jsonb_build_object('produto_id',:gsm,'quantidade',2), jsonb_build_object('produto_id',:chm,'quantidade',3)))) as k47 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:k47);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :k47;
+select id as mi47 from solicitacao_item where solicitacao_id = :k47 and produto_id = :m34 \gset
+select 'prévia: ' || nome || ' sai=' || kit_sai::text || ' entra=' || kit_entra::text from equivalentes_item(:mi47) where produto_id = :m54;
+\echo '--- troca parcial: 1 de 2 MDVR (o kit na proporção)'
+select trocar_item_equivalente(:mi47, :m54, 1, 'sem 3404');
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.kit_troca_item_id is not null then ' (kit da troca)' else '' end
+                               || case when i.produto_solicitado_id is not null then ' (pedido ' || produto_solicitado_nome(i) || ')' else '' end
+                               || ' sep=' || i.separado, ' | ' order by p.nome, i.id)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :k47;
+select 'removido: ' || string_agg(p.nome || ' x' || r.quantidade, ', ') from solicitacao_item_removido r join produto p on p.id = r.produto_id where r.solicitacao_id = :k47;
+\echo '--- troca do outro MDVR'
+select trocar_item_equivalente(:mi47, :m54);
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.kit_troca_item_id is not null then ' (kit da troca)' else '' end, ' | ' order by p.nome, i.id)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :k47;
+select 'removido: ' || string_agg(p.nome || ' x' || r.quantidade, ', ') from solicitacao_item_removido r join produto p on p.id = r.produto_id where r.solicitacao_id = :k47;
+\echo '--- voltar 1 ao original (restaura o kit)'
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :k47 and produto_id = :m54), :m34, 1);
+select 'linhas: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.kit_troca_item_id is not null then ' (kit da troca)' else '' end, ' | ' order by p.nome, i.id)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :k47;
+select 'removido: ' || string_agg(p.nome || ' x' || r.quantidade, ', ') from solicitacao_item_removido r join produto p on p.id = r.produto_id where r.solicitacao_id = :k47;
+select 'acoes: removidos=' || itens_removidos_troca || ' trocados=' || itens_trocados from solicitacao_acoes where id = :k47;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select 'trajeto: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :k47 and evento = 'item_trocado';
+\echo '--- débito: sai o que vai de fato'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :k47;
+reset role;
+create temp table s47 as select produto_id, sum(delta) as q from efeito_estoque where local_id = :n23 and produto_id in (:m34, :m54, :chm, :ext, :gps, :gsm) group by 1;
+grant select on s47 to authenticated;
+set role authenticated;
+select concluir_separacao(:k47);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select confirmar_retirada(:k47) is not null as retirada;
+reset role;
+select 'débito: ' || string_agg(p.nome || '=' || (coalesce((select sum(delta) from efeito_estoque e where e.local_id = :n23 and e.produto_id = s47.produto_id), 0) - s47.q), ', ' order by p.nome)
+  from s47 join produto p on p.id = s47.produto_id;
+set role authenticated;
+
+\echo '--- linha do kit já entregue fica intocada'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:m34,'condicao','vivo','quantidade',1), jsonb_build_object('produto_id',:chm,'quantidade',1)))) as a47 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:a47);
+reset role;
+update solicitacao_item set atendido = true where solicitacao_id = :a47 and produto_id = :chm;
+set role authenticated;
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :a47 and produto_id = :m34), :m54);
+select 'entregue: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.atendido then ' (entregue)' else '' end, ' | ' order by p.nome)
+       || ' removidos=' || (select count(*) from solicitacao_item_removido where solicitacao_id = :a47)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :a47;
+
+\echo '--- kit com grupo obrigatório (tablet)'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select salvar_grupo_equivalencia(null, 'Tablets 47') as gt \gset
+select definir_grupo_produto(:tsa, :gt), definir_grupo_produto(:tml, :gt);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:tsa,'condicao','vivo','quantidade',1), jsonb_build_object('produto_id',:k10,'quantidade',1)))) as tb47 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:tb47);
+select 'grupos: ' || kit_grupos::text from equivalentes_item((select id from solicitacao_item where solicitacao_id = :tb47 and produto_id = :tsa)) where produto_id = :tml;
+\set ON_ERROR_STOP off
+\echo '--- tablet sem escolher o grupo (deve falhar)'
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :tb47 and produto_id = :tsa), :tml);
+\set ON_ERROR_STOP on
+select trocar_item_equivalente((select id from solicitacao_item where solicitacao_id = :tb47 and produto_id = :tsa), :tml,
+  p_escolhas => jsonb_build_object('Case', :k10, 'Suporte', 0));
+select 'tablet: ' || string_agg(p.nome || ' x' || i.quantidade, ' | ' order by p.nome) from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :tb47;
+
+\echo '--- admin edita em produção'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000e1',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2), jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as ed47 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:ed47);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :ed47;
+select 'operador: pode_editar=' || pode_editar from solicitacao_acoes where id = :ed47;
+\set ON_ERROR_STOP off
+\echo '--- operador edita em produção (deve falhar)'
+select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))), 'operador tentando');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+\echo '--- admin sem motivo (deve falhar)'
+select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2))));
+\set ON_ERROR_STOP on
+select 'admin: pode_editar=' || pode_editar || ' exige_motivo=' || editar_exige_motivo from solicitacao_acoes where id = :ed47;
+select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'observacao','cliente pediu mais cabo','itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',2),
+  jsonb_build_object('produto_id',:cr23,'quantidade',3))), 'Cliente pediu mais cabo');
+select 'editada: ' || s.status || ' resp=' || fn_nome_usuario(s.responsavel_id) || ' · '
+       || (select string_agg(p.nome || ' x' || i.quantidade || ' sep=' || i.separado, ' | ' order by p.nome)
+             from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = s.id)
+  from solicitacao s where s.id = :ed47;
+select 'trajeto: ' || string_agg(detalhe, ' | ') from operacao_linha_tempo where solicitacao_id = :ed47 and evento = 'editada';
+\set ON_ERROR_STOP off
+\echo '--- remover uma linha entregue (deve falhar)'
+reset role;
+update solicitacao_item set atendido = true where solicitacao_id = :ed47 and produto_id = :b26;
+set role authenticated;
+select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:cr23,'quantidade',3))), 'tirar o buzzer');
+\set ON_ERROR_STOP on
+select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',3), jsonb_build_object('produto_id',:cr23,'quantidade',3))), 'mais um buzzer');
+select 'com entregue: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.atendido then ' (entregue)' else ' sep=' || i.separado end, ' | ' order by p.nome, i.atendido)
+  from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :ed47;

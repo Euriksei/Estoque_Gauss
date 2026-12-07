@@ -4,11 +4,17 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { rpcSeguro } from "@/lib/supabase/client";
 
-type Equivalente = { produto_id: number; nome: string; usa_chip: boolean; livre: number; atual: boolean; original: boolean };
+type KitLinha = { produto_id: number; nome: string; quantidade: number; livre?: number };
+type KitGrupo = { grupo: string; obrigatorio: boolean; opcoes: { produto_id: number; nome: string; livre: number; leva?: KitLinha[] | null }[] };
+// Quantidades do kit são POR UNIDADE trocada: o painel multiplica pela quantidade escolhida.
+type Equivalente = { produto_id: number; nome: string; usa_chip: boolean; livre: number; atual: boolean; original: boolean;
+  kit_sai?: KitLinha[] | null; kit_entra?: KitLinha[] | null; kit_grupos?: KitGrupo[] | null };
 
 // Trocar por equivalente (trocar_item_equivalente): painel com os itens do mesmo grupo (equivalentes_item) e o
 // saldo livre na origem, na mesma condição/chip da linha. Quantidade menor divide a linha; escolher o original
 // = "Voltar ao original". A troca não fecha o modal do card: só recarrega os dados.
+// Com kit: mostra a prévia (o que sai, o que entra com o saldo, e os grupos de escolha do kit novo);
+// "Trocar também o kit" (p_com_kit) vem marcado; escolhas vão em p_escolhas {grupo: produto_id | 0 = nenhum}.
 // Fica num portal no <body> (o modal do card tem transform na animação e prenderia o position: fixed).
 export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: number; nome: string; quantidade: number; fechar: () => void }) {
   const router = useRouter();
@@ -16,6 +22,8 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
   const [escolha, setEscolha] = useState<number | null>(null);
   const [qtd, setQtd] = useState(quantidade);
   const [motivo, setMotivo] = useState("");
+  const [comKit, setComKit] = useState(true);
+  const [escolhas, setEscolhas] = useState<Record<string, number | "">>({});
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
 
@@ -31,12 +39,21 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
 
   const sel = lista?.find((e) => e.produto_id === escolha);
   const qtdOk = Number.isInteger(qtd) && qtd >= 1 && qtd <= quantidade;
+  const n = qtdOk ? qtd : quantidade;
+  const sai = sel?.kit_sai ?? [];
+  const entra = sel?.kit_entra ?? [];
+  const gruposKit = sel?.kit_grupos ?? [];
+  const temKit = sai.length > 0 || entra.length > 0 || gruposKit.length > 0;
+  const faltaEscolha = comKit ? gruposKit.filter((g) => g.obrigatorio && (escolhas[g.grupo] ?? "") === "").map((g) => g.grupo) : [];
   async function trocar() {
     if (!sel || ocupado) return;
     if (!qtdOk) return setErro(`Quantidade inválida: de 1 a ${quantidade}.`);
+    if (faltaEscolha.length) return setErro(`Escolha uma opção do kit em: ${faltaEscolha.join(", ")}`);
     setOcupado(true); setErro("");
+    const esc = Object.fromEntries(Object.entries(escolhas).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
     const { error } = await rpcSeguro("trocar_item_equivalente", {
       p_item: item, p_novo_produto: sel.produto_id, p_quantidade: qtd === quantidade ? null : qtd, p_motivo: motivo.trim() || null,
+      ...(temKit ? { p_com_kit: comKit, p_escolhas: comKit && Object.keys(esc).length ? esc : null } : {}),
     });
     setOcupado(false);
     if (error) return setErro(error.message);
@@ -49,7 +66,7 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
       onClick={(e) => { e.stopPropagation(); if (!ocupado) fechar(); }}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!ocupado) fechar(); } }}>
       <div role="dialog" aria-modal="true" aria-label="Trocar por equivalente" onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg space-y-4 rounded-t-xl bg-white p-5 text-sm shadow-2xl animate-slide-up motion-reduce:animate-none sm:rounded-xl sm:animate-scale-in">
+        className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-xl bg-white p-5 text-sm shadow-2xl animate-slide-up motion-reduce:animate-none sm:rounded-xl sm:animate-scale-in">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-marinho-900">⇄ Trocar por equivalente</h3>
@@ -68,7 +85,7 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
                 return (
                   <li key={e.produto_id}>
                     <label className={`flex items-center gap-3 px-3 py-2 ${off ? "cursor-not-allowed text-slate-400" : "cursor-pointer hover:bg-slate-50"} ${escolha === e.produto_id ? "bg-sky-50" : ""}`}>
-                      <input type="radio" name={`equiv-${item}`} className="h-4 w-4" disabled={off} checked={escolha === e.produto_id} onChange={() => setEscolha(e.produto_id)} />
+                      <input type="radio" name={`equiv-${item}`} className="h-4 w-4" disabled={off} checked={escolha === e.produto_id} onChange={() => { setEscolha(e.produto_id); setEscolhas({}); setErro(""); }} />
                       <span className="flex-1">
                         {e.nome}
                         {e.original && <span className="ml-1.5 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">pedido</span>}
@@ -84,6 +101,47 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
             </ul>
           )}
 
+        {sel && temKit && (
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <label className="flex items-center gap-2 font-medium text-marinho-900">
+              <input type="checkbox" className="h-4 w-4" checked={comKit} onChange={(e) => setComKit(e.target.checked)} /> Trocar também o kit
+            </label>
+            {comKit ? (
+              <>
+                {sai.length > 0 && (
+                  <p><span className="font-semibold text-marca-700">Sai:</span> {sai.map((k) => `${k.quantidade * n}× ${k.nome}`).join(", ")}</p>
+                )}
+                {entra.length > 0 && (
+                  <p><span className="font-semibold text-emerald-700">Entra:</span>{" "}
+                    {entra.map((k, i) => (
+                      <span key={k.produto_id}>{i > 0 && ", "}{k.quantidade * n}× {k.nome}{" "}
+                        {(k.livre ?? 0) > 0 ? <span className="text-xs text-slate-500">(livre {k.livre})</span>
+                          : <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">sem estoque</span>}
+                      </span>
+                    ))}
+                  </p>
+                )}
+                {gruposKit.map((g) => {
+                  const v = escolhas[g.grupo] ?? "";
+                  const op = g.opcoes.find((o) => o.produto_id === v);
+                  return (
+                    <label key={g.grupo} className="block">{g.grupo}{g.obrigatorio && <span className="text-marca-700"> *</span>}
+                      <select className={`campo mt-1 ${g.obrigatorio && v === "" ? "border-amber-400" : ""}`} value={v}
+                        onChange={(e) => setEscolhas({ ...escolhas, [g.grupo]: e.target.value === "" ? "" : Number(e.target.value) })}>
+                        <option value="">{g.obrigatorio ? "Escolha" : "Sem mudança"}</option>
+                        <option value={0}>Nenhum</option>
+                        {g.opcoes.map((o) => <option key={o.produto_id} value={o.produto_id}>{o.nome} {o.livre > 0 ? `(livre ${o.livre})` : "(sem estoque)"}</option>)}
+                      </select>
+                      {op?.leva && op.leva.length > 0 && <span className="mt-0.5 block text-xs text-slate-600">leva junto: {op.leva.map((l) => `${l.quantidade * n}× ${l.nome}`).join(", ")}</span>}
+                    </label>
+                  );
+                })}
+                {sai.length === 0 && entra.length === 0 && gruposKit.length === 0 && <p className="text-slate-500">O kit não muda.</p>}
+              </>
+            ) : <p className="text-slate-600">Só o item é trocado; o kit continua como está.</p>}
+          </div>
+        )}
+
         <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
           <label>Quantidade
             <input type="number" className="campo mt-1" min={1} max={quantidade} value={Number.isNaN(qtd) ? "" : qtd} onChange={(e) => setQtd(e.target.valueAsNumber)} />
@@ -97,7 +155,7 @@ export function TrocarEquivalente({ item, nome, quantidade, fechar }: { item: nu
         {erro && <p role="alert" className="text-marca-700">{erro}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-sec" onClick={fechar} disabled={ocupado}>Cancelar</button>
-          <button type="button" className="btn" onClick={trocar} disabled={!sel || ocupado || !qtdOk}>
+          <button type="button" className="btn" onClick={trocar} disabled={!sel || ocupado || !qtdOk || faltaEscolha.length > 0}>
             {ocupado ? "Trocando..." : sel?.original ? "Voltar ao original" : "Trocar"}
           </button>
         </div>

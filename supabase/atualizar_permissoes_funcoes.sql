@@ -43,13 +43,14 @@ declare
     'public.concluir_separacao_parcial(bigint,text)', 'public.retomar_restante(bigint)',
     'public.fn_itens_sem_estoque(public.solicitacao)', 'public.definir_destino(bigint,text,integer,text,boolean,date,jsonb,boolean)',
     'public.salvar_obs_estoque(bigint,text)',
-    'public.editar_solicitacao(bigint,jsonb)', 'public.fn_pode_editar_solicitacao(public.solicitacao)',
+    'public.editar_solicitacao(bigint,jsonb,text)', 'public.fn_pode_editar_solicitacao(public.solicitacao)',
     'public.chamado_em_uso(text,bigint)', 'public.fn_chamado_chave(text)', 'public.fn_locais_visiveis()',
     'public.fn_locais_operaveis()', 'public.fn_livre_pedidos()',
     'public.salvar_grupo_equivalencia(integer,text,boolean)', 'public.definir_grupo_produto(integer,integer)',
     'public.produto_solicitado_nome(public.solicitacao_item)', 'public.trocado_por_nome(public.solicitacao_item)',
     'public.tem_equivalente(public.solicitacao_item)', 'public.fn_pode_trocar_equivalente(public.solicitacao)',
-    'public.equivalentes_item(bigint)', 'public.trocar_item_equivalente(bigint,integer,integer,text)'];
+    'public.equivalentes_item(bigint)', 'public.trocar_item_equivalente(bigint,integer,integer,text,jsonb,boolean)',
+    'public.fn_kit_produto(integer,jsonb)', 'public.fn_kit_escolhas_linhas(bigint,integer)', 'public.fn_livre_local(integer,integer,text)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;

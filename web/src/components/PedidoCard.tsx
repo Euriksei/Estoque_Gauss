@@ -66,6 +66,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   ]);
   const vistos = new Set(ordenados.map((o) => o.i.id));
   for (const i of s.solicitacao_item) if (!vistos.has(i.id)) ordenados.push({ i, nivel: 1 });
+  const prodChip = (c: string) => (c !== "novo" && CHIPS[c] ? ` (${CHIPS[c]})` : "");
   const unico = new Map(ordenados.map((o) => [o.i.id, o])); // um periférico de dois itens aparece uma vez só
   const linhas = [...unico.values()];
 
@@ -167,9 +168,17 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
             return { id: i.id, nivel: nivel as 0 | 1, quantidade: i.quantidade, nome: nomeItem(i), extra: extra || undefined, separado: !!i.separado, falta: f ? { falta: f.falta, livre: f.livre } : null,
               troca: i.produto_solicitado_id ? { de: i.produto_solicitado_nome ?? "item pedido", por: i.trocado_por_nome, motivo: i.troca_motivo } : null,
               trocar: !!trocaEquivalente && !!i.tem_equivalente && !i.atendido,
+              kitTroca: !!i.kit_troca_item_id,
               estado: i.atendido ? "entregue" as const : parcial?.modo === "entrega" && !i.separado ? "depois" as const : parcial?.modo === "encerrada" ? "pendente" as const : undefined };
           })}
           rodapeExtra={<>
+          {(s.solicitacao_item_removido ?? []).map((r) => (
+            <li key={`r${r.id}`} className="flex items-center gap-3 bg-slate-50 px-3 py-2 pl-10 text-slate-400">
+              <span className="min-w-12 rounded-full bg-slate-100 px-2 py-0.5 text-center text-xs font-semibold line-through">{r.quantidade}×</span>
+              <s>{r.produto?.nome ?? "item"}{r.condicao && prodChip(r.condicao)}</s>
+              <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">removido na troca</span>
+            </li>
+          ))}
           {s.solicitacao_dedicado.map((d) => {
             const junto = dedicadoJunto?.(d.unidade_id) ?? [];
             return (

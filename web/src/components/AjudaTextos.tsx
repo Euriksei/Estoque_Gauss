@@ -12,6 +12,7 @@ export const AJUDA = {
         <li><strong>Pendentes:</strong> a solicitação aguarda a equipe de estoque aceitar. Quem aceita vira o responsável. Qualquer operador pode assumir ou trocar o responsável clicando no nome dele.</li>
         <li><strong>Em compra:</strong> se faltar algum item no estoque, a solicitação fica nesta etapa e volta sozinha para Pendentes quando tudo tiver estoque. O administrador, o líder de estoque ou o operador pode aceitá-la antes: separe o que tem (os itens sem estoque aparecem com o aviso &apos;sem estoque&apos;) e use <strong>Encerrar parcialmente</strong>.</li>
         <li>Enquanto ninguém aceitou, quem abriu (ou o administrador) pode editar a solicitação.</li>
+        <li>O administrador pode editar uma solicitação em produção, informando o motivo; fica registrado no trajeto.</li>
         <li>Antes de gravar, uma tela de confirmação mostra tudo; marque &quot;Conferi o número do chamado&quot; para liberar o envio. Um chamado só pode estar em uma solicitação (a cancelada libera).</li>
         <li>Sem data combinada, marque &quot;Prazo não definido&quot;: o prazo fica em branco e não conta atraso (o SLA da separação continua valendo).</li>
         <li>Toda solicitação de envio precisa do endereço de entrega; se foi criada com &apos;Endereço ainda não definido&apos;, ele é pedido na conclusão.</li>
@@ -23,7 +24,7 @@ export const AJUDA = {
         <li><strong>Em produção:</strong> o responsável separa o material dentro do SLA (até 20 itens: 1 dia útil; acima de 20: 2 dias úteis), marcando cada item no checklist.</li>
         <li><strong>Separação concluída:</strong> com todos os itens marcados, o responsável conclui. O Envio vai para <strong>Aguardando NF</strong>, a Retirada para <strong>Aguardando retirada</strong>, e a solicitação passa para o líder de estoque.</li>
         <li><strong>Encerrar parcialmente:</strong> se só parte dos itens estiver pronta, marque esses itens e clique em <strong>Encerrar parcialmente</strong>. Eles seguem pelas etapas normais e só eles saem do estoque. A solicitação fica em <strong>Encerradas parcialmente</strong> até alguém clicar em <strong>Retomar restante</strong> para enviar o resto.</li>
-        <li><strong>Trocar por equivalente:</strong> na produção, o estoque pode trocar um item por outro equivalente (outra case, outro carregador, Pro5 ↔ FMC650). O sistema guarda o que foi pedido e o que foi enviado.</li>
+        <li><strong>Trocar por equivalente:</strong> na produção, o estoque pode trocar um item por outro equivalente (outra case, outro carregador, Pro5 ↔ FMC650). O sistema guarda o que foi pedido e o que foi enviado. Se o item tem kit, o kit troca junto: o que sai aparece riscado (&quot;removido na troca&quot;) e o que entra ganha o selo &quot;kit da troca&quot; e precisa ser marcado no checklist.</li>
         <li><strong>Separação:</strong> o responsável separa e clica em <strong>Separação concluída</strong>; a solicitação vai para <strong>Separados</strong> e nada sai do estoque. Depois o agendamento, o ServiceDesk, o líder ou o administrador clica em <strong>Definir destino</strong>: <strong>Retirada</strong> (técnico e dia) leva para Aguardando retirada; <strong>Envio</strong> (endereço) leva para Aguardando NF. Daí em diante segue como uma Retirada ou um Envio.</li>
       </ul>
     </>,

@@ -37,7 +37,10 @@ export type InicialSolicitacao = {
 
 export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecnicos, saldo, aoConcluir, edicao, autor }: {
   produtos: Produto[]; associados: Associado[]; unidades: Unidade[]; estoques: Local[]; tecnicos: Tecnico[]; saldo: SaldoLivre[]; aoConcluir?: () => void;
-  edicao?: { id: number; inicial: InicialSolicitacao; cancelar: () => void };
+  // Em produção (só o admin): tipo e estoque travados, motivo obrigatório (exigeMotivo) e os itens já entregues
+  // não podem ser removidos nem reduzidos abaixo do entregue (as quantidades vão somadas, como o banco espera).
+  edicao?: { id: number; inicial: InicialSolicitacao; cancelar: () => void; emProducao?: boolean; exigeMotivo?: boolean;
+    entregues?: { produto_id: number; condicao: string | null; quantidade: number; nome: string }[] };
   autor?: string; // nome de quem está criando/editando (cabeçalho da confirmação)
 }) {
   const ini = edicao?.inicial;
@@ -57,6 +60,9 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   const [prazo, setPrazo] = useState(ini?.prazo ?? "");
   const [prazoIndef, setPrazoIndef] = useState(!!ini?.prazo_indefinido);
   const [conferi, setConferi] = useState(false); // confirmação obrigatória do chamado
+  const [motivo, setMotivo] = useState(""); // motivo da alteração (editar_exige_motivo)
+  const travado = !!edicao?.emProducao;
+  const motivoOk = !edicao?.exigeMotivo || motivo.trim().length >= 5;
   // Chamado único (chamado_em_uso): consulta com debounce ao digitar e ao sair do campo; repetido bloqueia o envio.
   const [chamadoUso, setChamadoUso] = useState<{ id: number } | null>(null);
   const consulta = useRef(0);
@@ -140,7 +146,13 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
     if (faltaEnd && faltaEnd.length > 0) { setEnvioAberto(true); return void erro("Preencha os dados de envio: remetente, CEP, rua, número, cidade e UF (ou marque Endereço ainda não definido)."); }
     if (tipo === "separacao_retirada" && tecnico === "" && erro("Escolha o técnico que vai retirar.")) return;
     if (chamadoUso && erro(`Já existe a solicitação #${chamadoUso.id} com esse chamado.`)) return;
-    if (!prazoIndef && (!prazo || prazo < hojeSP()) && erro("Informe o prazo (ou marque Prazo não definido).")) return;
+    for (const e of edicao?.entregues ?? []) {
+      const pedidoAgora = linhas().filter((l) => l.produto_id === e.produto_id && (l.condicao || "novo") === (e.condicao || "novo")).reduce((t, l) => t + l.quantidade, 0);
+      if (pedidoAgora < e.quantidade) return void erro(`${e.nome} já foi entregue (${e.quantidade} un.): não dá para remover nem reduzir abaixo disso.`);
+    }
+    // Em produção, o prazo que já estava gravado vale mesmo que já tenha passado.
+    const prazoMantido = travado && !!prazo && prazo === (ini?.prazo ?? "");
+    if (!prazoIndef && !prazoMantido && (!prazo || prazo < hojeSP()) && erro("Informe o prazo (ou marque Prazo não definido).")) return;
     setOcupado(true);
     const { data, error } = await rpcSeguro("calcular_sla", { p_total: total() });
     setOcupado(false);
@@ -153,7 +165,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
   async function confirmar() {
     setOcupado(true); setMsg(null);
     const { error } = edicao
-      ? await rpcSeguro("editar_solicitacao", { p_solicitacao: edicao.id, p: payload() })
+      ? await rpcSeguro("editar_solicitacao", { p_solicitacao: edicao.id, p: payload(), ...(edicao.exigeMotivo ? { p_motivo: motivo.trim() } : {}) })
       : await rpcSeguro("criar_solicitacao", { p: payload() });
     setOcupado(false);
     // Erro: a confirmação continua aberta com a mensagem (o chamado repetido vira texto amigável).
@@ -247,6 +259,13 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
           </div>
           <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-5 py-3 sm:rounded-b-xl">
             {msg && <MsgErro texto={msg.texto} fechar={() => setMsg(null)} />}
+            {edicao?.exigeMotivo && (
+              <label className="block text-sm font-medium text-marinho-900">Motivo da alteração <span className="text-marca-700">*</span>
+                <textarea className="campo mt-1 font-normal" rows={2} maxLength={500} value={motivo} onChange={(e) => setMotivo(e.target.value)}
+                  placeholder="Ex.: o cliente pediu mais 2 cases" />
+                {!motivoOk && <span className="mt-0.5 block text-xs font-normal text-slate-500">Pelo menos 5 caracteres. Fica registrado no trajeto.</span>}
+              </label>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-sm font-medium text-marinho-900">
                 <input type="checkbox" className="h-4 w-4" checked={conferi} onChange={(e) => setConferi(e.target.checked)} autoFocus />
@@ -254,7 +273,7 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
               </label>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn-sec" disabled={ocupado} onClick={fecharConf}>Voltar e corrigir</button>
-                <button type="button" className="btn" disabled={ocupado || !conferi} onClick={confirmar}>
+                <button type="button" className="btn" disabled={ocupado || !conferi || !motivoOk} onClick={confirmar}>
                   {ocupado ? "Enviando..." : edicao ? "Confirmar alterações" : "Confirmar e enviar"}</button>
               </div>
             </div>
@@ -266,16 +285,17 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
   return (
     <form onSubmit={abrirResumo} noValidate className="card space-y-4">
-      <h2 className="font-medium">{edicao ? `Editar solicitação #${edicao.id}` : "Nova solicitação"}</h2>
+      <h2 className="font-medium">{edicao ? `Editar solicitação #${edicao.id}` : "Nova solicitação"}{travado && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-900">em produção</span>}</h2>
+      {travado && <p className="text-sm text-slate-600">Em produção não dá para mudar o tipo nem o estoque. Linhas que não mudarem mantêm a marcação do checklist; as novas ou alteradas entram desmarcadas.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Tipo
-          <select className="campo mt-1" value={tipo} onChange={(e) => setTipo(e.target.value as Tipo)}>
+          <select className="campo mt-1 disabled:bg-slate-100" value={tipo} disabled={travado} title={travado ? "Em produção não dá para mudar o tipo" : undefined} onChange={(e) => setTipo(e.target.value as Tipo)}>
             {Object.entries(TIPOS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
           </select>
         </label>
         {estoques.length > 1 && (
           <label className="text-sm">Sai do estoque
-            <select className="campo mt-1" value={origem} onChange={(e) => setOrigem(e.target.value ? Number(e.target.value) : "")} required>
+            <select className="campo mt-1 disabled:bg-slate-100" value={origem} disabled={travado} onChange={(e) => setOrigem(e.target.value ? Number(e.target.value) : "")} required>
               <option value="">Selecione</option>
               {estoques.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
             </select>
@@ -310,6 +330,12 @@ export function SolicitacaoForm({ produtos, associados, unidades, estoques, tecn
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Itens</p>
+        {(edicao?.entregues ?? []).length > 0 && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+            <p className="font-medium">🔒 Já entregue (numa entrega parcial): não dá para remover nem reduzir abaixo disso</p>
+            <ul className="mt-1 list-disc pl-5">{edicao!.entregues!.map((e, k) => <li key={k}>{e.quantidade}× {e.nome} <span className="text-xs text-emerald-700">· já entregue</span></li>)}</ul>
+          </div>
+        )}
         <ItensEditor itens={itens} onChange={setItens} produtos={produtos} associados={associados} unidades={unidades} chicote="sim" chip="sim" cards permiteVazio saldo={origem === "" ? undefined : (pid, cond) => livre.get(chaveS(pid, cond)) ?? 0} valido={itemValido} aviso={(it) => (semEstoque(it) ? "Sem estoque: vai para compra" : null)} />
       </div>
 

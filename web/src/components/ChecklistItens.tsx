@@ -13,6 +13,7 @@ export type LinhaChecklist = {
   // Troca por equivalente: de = o que foi pedido (a linha mostra "~~de~~ → nome"); trocar = mostra o botão ⇄ Trocar.
   troca?: { de: string; por?: string | null; motivo?: string | null } | null;
   trocar?: boolean;
+  kitTroca?: boolean; // entrou com o kit de uma troca (é item de verdade: conta no checklist)
 };
 
 // Lista de itens da solicitação com o checklist de separação.
@@ -90,7 +91,7 @@ export function ChecklistItens({ linhas, podeMarcar, mostrarProgresso, rodapeExt
                     <s className="text-slate-400">{l.troca.de}</s> <span aria-hidden>→</span><span className="sr-only">trocado por</span> <strong>{l.nome}</strong>
                     <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-sky-800">⇄ trocado</span>
                   </span>
-                ) : l.nome}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
+                ) : l.nome}{l.kitTroca && <span className="ml-1.5 rounded-full bg-sky-50 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-sky-700 ring-1 ring-sky-200">kit da troca</span>}{l.extra && <span className="text-slate-500"> · {l.extra}</span>}
               </span>
               {l.trocar && !entregue && (
                 <button type="button" className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-marinho-900 hover:bg-slate-50"
