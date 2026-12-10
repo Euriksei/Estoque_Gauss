@@ -35,7 +35,7 @@ insert into _contagem (nomes, condicao, qtd) values
   ('{Suporte Tablet}', 'novo', 28),
   ('{Plug Carregador Tablet 4 pinos}', 'novo', 43),
   ('{Plug Carregador Tablet 10 pinos}', 'novo', 11),
-  ('{Chicote FMC150}', 'novo', 36),
+  ('{Chicote FMC150,"Chicote FMC130 / FMC150"}', 'novo', 36),
   ('{Chicote ECO 5}', 'novo', 49),
   ('{Chicote Pro5}', 'novo', 147),
   ('{Chicote FMC650}', 'novo', 136),

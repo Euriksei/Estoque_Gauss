@@ -296,6 +296,7 @@ Atualizado a cada sessão de trabalho. Marque `[x]` quando concluir e anote a da
 - [x] Ajustes 18: Trocar por equivalente (grupos Cases de tablet, Carregadores, Pro5/FMC650; troca parcial, guarda o pedido e o enviado, Itens equivalentes em Configurações), busca e filtro por responsável em Solicitações e Histórico, v1.17.0, rodado no Supabase — 2026-12-03
 - [x] Ajustes 19: troca por equivalente leva o kit junto (sai/entra só a diferença, removidos ficam riscados no histórico, voltar restaura), admin edita solicitação em produção com motivo obrigatório (entregues travados), v1.18.0, rodado no Supabase — 2026-12-07
 - [ ] Contagem de 10/12/2026 (`supabase/atualizar_contagem_2026_12_10.sql`, rodar uma vez com backup): zera todos os saldos (livre, dedicados, carros de técnico, SBC) e põe o livre de Nova Lima igual à contagem (Leitores RFID com 500 fictícios), por AJUSTE "Contagem 10/12/2026" sem apagar o histórico — testado no PG18 local, falta rodar no Supabase
+- [ ] Chicote FMC130 e FMC150 unificados em "Chicote FMC130 / FMC150" (`supabase/atualizar_chicote_fmc130_150.sql`, rodar uma vez com backup): kits, saldo (AJUSTE), solicitações não atendidas passam para o unificado; o FMC130 fica inativo, histórico intacto — testado no PG18 local, falta rodar no Supabase
 
 ### A fazer
 

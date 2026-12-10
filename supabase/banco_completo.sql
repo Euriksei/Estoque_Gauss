@@ -11573,3 +11573,16 @@ grant execute on function public.fn_kit_produto(integer, jsonb), public.fn_kit_e
   public.trocar_item_equivalente(bigint, integer, integer, text, jsonb, boolean),
   public.editar_solicitacao(bigint, jsonb, text), public.fn_pode_editar_solicitacao(solicitacao) to authenticated;
 
+
+-- ================================================================ atualizar_chicote_fmc130_150
+-- Chicote FMC130 e FMC150 são a mesma peça: um só, "Chicote FMC130 / FMC150"; o FMC130 fica inativo, fora dos kits.
+update produto set nome = 'Chicote FMC130 / FMC150'
+ where nome = 'Chicote FMC150' and not exists (select 1 from produto where nome = 'Chicote FMC130 / FMC150');
+insert into item_associado (produto_id, associado_id, quantidade, opcional, grupo)
+select ia.produto_id, n.id, ia.quantidade, ia.opcional, ia.grupo
+  from item_associado ia join produto v on v.id = ia.associado_id and v.nome = 'Chicote FMC130'
+  join produto n on n.nome = 'Chicote FMC130 / FMC150' where ia.produto_id <> n.id
+on conflict (produto_id, associado_id) do update set quantidade = item_associado.quantidade + excluded.quantidade;
+delete from item_associado ia using produto v where v.id = ia.associado_id and v.nome = 'Chicote FMC130';
+delete from item_associado ia using produto v where v.id = ia.produto_id and v.nome = 'Chicote FMC130';
+update produto set ativo = false, grupo_equivalencia_id = null where nome = 'Chicote FMC130';
