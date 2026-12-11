@@ -26,7 +26,7 @@ const EV: Record<string, { cor: string; icone: string; titulo: string }> = {
   finalizada: { cor: "bg-emerald-500", icone: "✔", titulo: "Finalizada" },
   cancelada: { cor: "bg-red-500", icone: "✕", titulo: "Cancelada" },
   separacao_concluida: { cor: "bg-teal-500", icone: "☑", titulo: "Separação concluída" },
-  envio_concluido: { cor: "bg-emerald-600", icone: "✉", titulo: "Envio concluído" },
+  envio_concluido: { cor: "bg-emerald-600", icone: "✉", titulo: "Enviado para transporte" },
   transporte_concluido: { cor: "bg-emerald-700", icone: "⛟", titulo: "Transporte concluído" },
   retirada_confirmada: { cor: "bg-emerald-600", icone: "✔", titulo: "Retirada confirmada" },
   voltou_etapa: { cor: "bg-amber-500", icone: "↩", titulo: "Voltou etapa" },

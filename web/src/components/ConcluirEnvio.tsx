@@ -62,11 +62,11 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
     avisarEAtualizar(`Solicitação #${id} foi para Em transporte (envio concluído)`, () => router.refresh());
   }
 
-  if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>Concluir envio</button>;
+  if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>Enviar para transporte</button>;
   return (
     <form onSubmit={concluir} noValidate className="w-full space-y-3 rounded-lg border border-slate-200 bg-white p-4 text-left text-sm">
       <div className="flex items-center justify-between">
-        <strong className="text-marinho-900">Concluir envio</strong>
+        <strong className="text-marinho-900">Enviar para transporte</strong>
         <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="Fechar" onClick={() => setAberto(false)}>✕</button>
       </div>
       <div
@@ -103,7 +103,7 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
       <div className="flex flex-wrap items-center justify-end gap-2">
         {falta && !etapa && <span className="text-xs text-slate-500">{falta}</span>}
         <button type="button" className="btn-sec" disabled={!!etapa} onClick={() => setAberto(false)}>Voltar</button>
-        <button className="btn" disabled={!!etapa || !!falta} title={falta || undefined}>{etapa === "enviando" ? "Enviando arquivo..." : etapa === "concluindo" ? "Concluindo..." : "Concluir envio"}</button>
+        <button className="btn" disabled={!!etapa || !!falta} title={falta || undefined}>{etapa === "enviando" ? "Enviando arquivo..." : etapa === "concluindo" ? "Enviando..." : "Enviar para transporte"}</button>
       </div>
     </form>
   );

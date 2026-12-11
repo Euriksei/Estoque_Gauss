@@ -31,7 +31,7 @@ export function ConcluirTransporte({ id, parcial }: { id: number; parcial: boole
         <strong className="text-marinho-900">Concluir transporte</strong>
         <button type="button" className="text-slate-500 hover:text-slate-800" aria-label="Fechar" onClick={() => setAberto(false)}>✕</button>
       </div>
-      <p className="text-slate-700">Confirma que o envio chegou ao destino? A solicitação vai para <strong>{destino}</strong>. O estoque não muda (já saiu no Concluir envio).</p>
+      <p className="text-slate-700">Confirma que o envio chegou ao destino? A solicitação vai para <strong>{destino}</strong>. O estoque não muda (já saiu no Enviar para transporte).</p>
       <label className="block">Observação (opcional)
         <input className="campo mt-1" maxLength={500} value={obs} placeholder="Ex.: entregue" onChange={(e) => setObs(e.target.value)} />
       </label>

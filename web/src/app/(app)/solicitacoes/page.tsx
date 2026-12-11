@@ -117,7 +117,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
           const outroResponsavel = sit === "em_producao" && !a?.pode_atender && !a?.pode_concluir_separacao && !!a?.responsavel_id && !sou && !!a?.pode_trocar_responsavel;
           // Declaração de conteúdo: envio em aguardando NF, em transporte ou concluído.
           const dc = envioDisp && (sit === "aguardando_nf" || sit === "em_transporte" || sit === "atendida");
-          // Transporte: depois do Concluir envio (data, rastreio com link dos Correios e a conclusão).
+          // Transporte: depois do Enviar para transporte (data, rastreio com link dos Correios e a conclusão).
           const rastreioT = s.transporte_rastreio || a?.codigo_rastreio;
           const transporte = envioDisp && s.enviado_transporte_em ? <>
             <p>Enviado em <strong>{dataHora(s.enviado_transporte_em)}</strong>{a?.enviado_transporte_por_nome && ` por ${a.enviado_transporte_por_nome}`}</p>
