@@ -49,6 +49,7 @@ export function FiltrosHistorico({ periodo, de, ate, q, tipo, usuario, situacao 
         )}
         <select name="situacao" defaultValue={situacao} className="campo w-auto" aria-label="Situação da solicitação">
           <option value="">Todas as situações</option>
+          <option value="em_transporte">Em transporte</option>
           <option value="encerrada_parcial">Encerrada parcialmente</option>
         </select>
         <FiltroResponsavel valor={resp} opcoes={responsaveis} />

@@ -94,10 +94,10 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
     if (num != null) filtros.push(`id.eq.${num}`);
   }
 
-  // Filtro "Encerrada parcialmente": os movimentos das entregas dessas solicitações.
+  // Filtro de situação (Encerrada parcialmente / Em transporte): os movimentos das entregas dessas solicitações.
   let movsSituacao: number[] | null = null;
-  if (searchParams.situacao === "encerrada_parcial") {
-    const { data: sp } = await sb.from("solicitacao_acoes").select("id,movimentacao_id").eq("situacao", "encerrada_parcial").limit(500);
+  if (searchParams.situacao === "encerrada_parcial" || searchParams.situacao === "em_transporte") {
+    const { data: sp } = await sb.from("solicitacao_acoes").select("id,movimentacao_id").eq("situacao", searchParams.situacao).limit(500);
     const solIds = ((sp ?? []) as { id: number; movimentacao_id: number | null }[]);
     const { data: ent } = solIds.length ? await sb.from("solicitacao_entrega").select("movimentacao_id").in("solicitacao_id", solIds.map((x) => x.id)) : { data: [] };
     movsSituacao = [...new Set([...((ent ?? []) as { movimentacao_id: number | null }[]).map((x) => x.movimentacao_id), ...solIds.map((x) => x.movimentacao_id)].filter((x): x is number => x != null))];
@@ -208,6 +208,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                       {m.tipo === "TRANSFERENCIA" && m.status === "em_transito" && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs">{STATUS.em_transito}</span>}
                       {ent?.parcial && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-900">Entrega parcial</span>}
                       {s?.situacao === "encerrada_parcial" && <span className="rounded-full bg-orange-200 px-2 py-0.5 text-xs font-semibold text-orange-950">Encerrada parcialmente</span>}
+                      {s?.situacao === "em_transporte" && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-900">Em transporte</span>}
                     </div>
                     <span className="text-xs text-slate-500">{hora(m.criado_em)} · por {m.criador?.nome ?? "-"}</span>
                   </div>
@@ -227,7 +228,7 @@ export default async function Historico({ searchParams }: { searchParams: Busca 
                   </div>
                   <p className="mt-2 text-xs text-slate-600">{m.movimentacao_item.length} {m.movimentacao_item.length === 1 ? "item" : "itens"} · {qtd} un. <span className="text-marinho-700 underline">Ver detalhes e trajeto</span></p>
                   </>}
-                  rodape={s?.tipo === "envio_dispositivo" && s.situacao === "atendida" ? <LinkDeclaracao id={s.id} /> : undefined}
+                  rodape={s?.tipo === "envio_dispositivo" && (s.situacao === "atendida" || s.situacao === "em_transporte") ? <LinkDeclaracao id={s.id} /> : undefined}
                   corpo={<>
                     {nfArq ? <p className="mt-3"><AbrirNf caminho={nfArq} numero={nfNum} /></p> : null}
                     <div className="mt-3">

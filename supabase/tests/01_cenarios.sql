@@ -129,6 +129,7 @@ begin
   insert into storage.objects (bucket_id, name) values ('notas-fiscais', v_arq) on conflict do nothing;
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
   v_mov := concluir_envio(p_id, 'NF-T', v_arq, p->>'codigo_rastreio', p);
+  perform concluir_transporte(p_id);  -- Ajustes 20: o envio passa por Em transporte
   perform set_config('request.jwt.claim.sub', v_quem, true);
   return v_mov;
 end $$;
@@ -1418,6 +1419,7 @@ select atualizar_dados_envio(:n36, jsonb_build_object('envio_remetente','Ana','e
   'envio_cidade','Nova Lima','envio_uf','mg','destinatario_documento','123.456.789-00'));
 insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :n36 || '/nf.pdf');
 select concluir_envio(:n36, '123', 'solicitacao/' || :n36 || '/nf.pdf', 'BR36') as nm36 \gset
+select concluir_transporte(:n36);
 reset role;
 select 'envio concluído: ' || s.status || ' nf=' || s.nf_numero || ' mov nf=' || m.numero_nf || ' arquivo=' || (m.nf_arquivo = s.nf_arquivo)
        || ' rastreio=' || m.codigo_rastreio || ' uf=' || s.envio_uf || ' doc=' || s.destinatario_documento
@@ -1609,6 +1611,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
 select concluir_envio(:v40, 'NF-40A', 'solicitacao/' || :v40 || '/nf1.pdf', 'BR40A',
   jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null;
+select concluir_transporte(:v40);
 reset role;
 select 'entrega 1: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :b40)
     || ' Cabo ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) - :c40)
@@ -1633,6 +1636,7 @@ select marcar_item_separado(:i40c, true);
 select concluir_separacao(:v40);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
 select concluir_envio(:v40, 'NF-40B', 'solicitacao/' || :v40 || '/nf2.pdf', 'BR40B') is not null;
+select concluir_transporte(:v40);
 reset role;
 select 'entrega 2: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :b40)
     || ' Cabo ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :cr23) - :c40)
@@ -1756,6 +1760,7 @@ insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicita
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
 select concluir_envio(:b41s, 'NF-41', 'solicitacao/' || :b41s || '/nf.pdf', 'BR41') is not null;
+select concluir_transporte(:b41s);
 reset role;
 select 'envio concluído: ' || s.status || ' Buzzer ' || ((select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26) - :bb41)
   from solicitacao s where s.id = :b41s;
@@ -2237,3 +2242,72 @@ select editar_solicitacao(:ed47, jsonb_build_object('tipo','separacao','origem_i
   'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',3), jsonb_build_object('produto_id',:cr23,'quantidade',3))), 'mais um buzzer');
 select 'com entregue: ' || string_agg(p.nome || ' x' || i.quantidade || case when i.atendido then ' (entregue)' else ' sep=' || i.separado end, ' | ' order by p.nome, i.atendido)
   from solicitacao_item i join produto p on p.id = i.produto_id where i.solicitacao_id = :ed47;
+
+\echo '--- 48. Ajustes 20: etapa Em transporte no envio'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1), jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as t48 \gset
+select criar_solicitacao(jsonb_build_object('tipo','envio_dispositivo','endereco_indefinido',true,'origem_id',:n23,'unidade_id',:uk,'finalidade','manutencao','prazo',:'hoje26',
+  'itens',jsonb_build_array(jsonb_build_object('produto_id',:b26,'quantidade',1), jsonb_build_object('produto_id',:cr23,'quantidade',1)))) as p48 \gset
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select aceitar_solicitacao(:t48), aceitar_solicitacao(:p48);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :t48;
+select concluir_separacao(:t48);
+select marcar_item_separado(i.id, true) from solicitacao_item i where i.solicitacao_id = :p48 and i.produto_id = :b26;
+select concluir_separacao_parcial(:p48, 'cabo em falta');
+reset role;
+insert into storage.objects (bucket_id, name) values ('notas-fiscais', 'solicitacao/' || :t48 || '/nf.pdf'), ('notas-fiscais', 'solicitacao/' || :p48 || '/nf.pdf');
+select coalesce(sum(delta),0) as sb48 from efeito_estoque where local_id = :n23 and produto_id = :b26 \gset
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select concluir_envio(:t48, 'NF-48', 'solicitacao/' || :t48 || '/nf.pdf', 'BR48',
+  jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null as enviado;
+reset role;
+select 'em transporte: ' || s.status || ' apos=' || s.status_apos_transporte || ' parcial=' || s.transporte_parcial || ' rastreio=' || s.transporte_rastreio
+       || ' por=' || fn_nome_usuario(s.enviado_transporte_por) || ' finalizado=' || coalesce(s.finalizado_em::text, 'null')
+       || ' buzzer debitado=' || (:sb48 - (select coalesce(sum(delta),0) from efeito_estoque where local_id = :n23 and produto_id = :b26))
+  from solicitacao s where s.id = :t48;
+set role authenticated;
+select 'ações (líder): situacao=' || situacao || ' pode_concluir_transporte=' || pode_concluir_transporte || ' pode_voltar=' || pode_voltar
+       || ' pode_cancelar=' || pode_cancelar || ' pode_editar=' || pode_editar || ' pode_trocar=' || pode_trocar_equivalente
+       || ' enviado_por=' || enviado_transporte_por_nome || ' rastreio=' || transporte_rastreio
+  from solicitacao_acoes where id = :t48;
+\set ON_ERROR_STOP off
+\echo '--- líder volta etapa em transporte (deve falhar)'
+select voltar_etapa(:t48, 'teste');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false) \gset
+select 'ações (operador): pode_concluir_transporte=' || pode_concluir_transporte from solicitacao_acoes where id = :t48;
+\echo '--- operador conclui o transporte (deve falhar)'
+select concluir_transporte(:t48);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false) \gset
+\echo '--- admin cancela em transporte (deve falhar)'
+select cancelar_solicitacao(:t48);
+\set ON_ERROR_STOP on
+select 'admin conclui: ' || concluir_transporte(:t48, 'entregue');
+select 'concluída: ' || s.status || ' por=' || fn_nome_usuario(s.transporte_concluido_por) || ' obs=' || s.transporte_observacao
+       || ' finalizado_por=' || coalesce(fn_nome_usuario(s.finalizado_por), '-')
+  from solicitacao s where s.id = :t48;
+select 'trajeto: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :t48;
+select 'eventos: ' || string_agg(detalhe, ' | ' order by quando, ordem) from operacao_linha_tempo
+ where solicitacao_id = :t48 and evento in ('envio_concluido','transporte_concluido');
+\set ON_ERROR_STOP off
+\echo '--- concluir transporte de novo (deve falhar)'
+select concluir_transporte(:t48);
+\set ON_ERROR_STOP on
+\echo '--- envio parcial: em transporte -> encerrada parcial -> retomar'
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f3',false) \gset
+select concluir_envio(:p48, 'NF-48P', 'solicitacao/' || :p48 || '/nf.pdf', 'BR48P',
+  jsonb_build_object('envio_remetente','Ana','envio_cep','34000-000','envio_rua','Rua A','envio_numero','1','envio_cidade','Nova Lima','envio_uf','MG')) is not null as enviado;
+select 'parcial em transporte: ' || situacao || ' apos=' || status_apos_transporte || ' parcial=' || transporte_parcial
+       || ' pode_retomar=' || pode_retomar_restante || ' atendidos=' || itens_atendidos || '/' || itens_total
+  from solicitacao_acoes where id = :p48;
+\set ON_ERROR_STOP off
+\echo '--- retomar restante em transporte (deve falhar)'
+select retomar_restante(:p48);
+\set ON_ERROR_STOP on
+select 'líder conclui: ' || concluir_transporte(:p48);
+select 'parcial concluída: ' || situacao || ' pode_retomar=' || pode_retomar_restante from solicitacao_acoes where id = :p48;
+select retomar_restante(:p48);
+select 'retomada: ' || s.status || ' apos=' || coalesce(s.status_apos_transporte::text, 'null') || ' rastreio=' || coalesce(s.transporte_rastreio, 'null')
+  from solicitacao s where s.id = :p48;
+select 'trajeto parcial: ' || string_agg(evento, ',' order by quando, ordem) from operacao_linha_tempo where solicitacao_id = :p48;

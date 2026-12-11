@@ -11,7 +11,7 @@ const TIPOS_OK = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const tamanho = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 
 // Aguardando NF (envio): o líder de estoque ou o admin anexa a NF, informa número e rastreio (e o endereço, se faltar)
-// e conclui o envio (concluir_envio): o material é debitado e a solicitação é concluída.
+// e conclui o envio (concluir_envio): o material é debitado e a solicitação vai para Em transporte.
 export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; enderecoIndefinido: boolean }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
@@ -59,7 +59,7 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
     setEtapa("");
     if (error) return setErro(error.message);
     setAberto(false);
-    avisarEAtualizar(`Solicitação #${id} foi para Concluídas (envio concluído)`, () => router.refresh());
+    avisarEAtualizar(`Solicitação #${id} foi para Em transporte (envio concluído)`, () => router.refresh());
   }
 
   if (!aberto) return <button type="button" className="btn" onClick={() => setAberto(true)}>Concluir envio</button>;

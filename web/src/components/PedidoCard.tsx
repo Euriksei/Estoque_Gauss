@@ -3,24 +3,24 @@ import { CardVisualizacao } from "@/components/CardVisualizacao";
 import { ChecklistItens } from "@/components/ChecklistItens";
 import { ObsEstoque } from "@/components/ObsEstoque";
 import { BadgeSentido, Bloco } from "@/components/BlocosPedido";
-import { hojeSP, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
+import { hojeSP, linkCorreios, nomeTecnicoSemCadastro, CHIPS, SITUACOES, TIPOS_PEDIDO, type Associado, type ItemFaltando, type Pedido } from "@/lib/types";
 
 const dataBR = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
 const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
 
 // Faixa à esquerda e badge por situação.
 const FAIXA: Record<string, string> = {
-  em_compra: "border-l-yellow-400", separado: "border-l-teal-500", aguardando_nf: "border-l-violet-500", aguardando_retirada: "border-l-orange-400", encerrada_parcial: "border-l-orange-600", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
+  em_compra: "border-l-yellow-400", separado: "border-l-teal-500", aguardando_nf: "border-l-violet-500", em_transporte: "border-l-sky-600", aguardando_retirada: "border-l-orange-400", encerrada_parcial: "border-l-orange-600", aberta: "border-l-slate-400", em_producao: "border-l-sky-500", em_transito: "border-l-sky-500",
   recebido: "border-l-emerald-500", atendida: "border-l-emerald-500", cancelada: "border-l-red-300",
 };
 const BADGE: Record<string, string> = {
-  em_compra: "bg-yellow-100 text-yellow-900", separado: "bg-teal-100 text-teal-900", aguardando_nf: "bg-violet-100 text-violet-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
+  em_compra: "bg-yellow-100 text-yellow-900", separado: "bg-teal-100 text-teal-900", aguardando_nf: "bg-violet-100 text-violet-900", em_transporte: "bg-sky-100 text-sky-900", aguardando_retirada: "bg-orange-100 text-orange-900", encerrada_parcial: "bg-orange-200 text-orange-950", aberta: "bg-slate-100 text-slate-700", em_producao: "bg-sky-100 text-sky-900", em_transito: "bg-sky-100 text-sky-900",
   recebido: "bg-emerald-100 text-emerald-900", atendida: "bg-emerald-100 text-emerald-900", cancelada: "bg-red-100 text-red-800",
 };
 
 // Cartão de um pedido (Transferências e Solicitações): cabeçalho com origem → destino e situação, grade de
 // informações, itens (kit indentado, faltas em pílula amarela), observação e as ações (children) no rodapé.
-export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, separadoPor, separadoEm, acaoCard, checklist, parcial, obsEstoque, trocaEquivalente, itensTrocados, children }: {
+export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio, nomeTecnico, faltando, associados = [], responsavel, souResponsavel, finalizadoPor, canceladoPor, rastreio, responsavelNode, nf, transporte, separadoPor, separadoEm, acaoCard, checklist, parcial, obsEstoque, trocaEquivalente, itensTrocados, children }: {
   s: Pedido; situacao: string; de: string; para: string; nomeUn: Map<number, string>;
   // O que cada dedicado do pedido leva hoje (saldo dedicado da unidade na origem), para mostrar antes do envio.
   dedicadoJunto?: (unidadeId: number) => string[];
@@ -34,6 +34,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
   souResponsavel?: boolean; // o usuário logado é o responsável: card destacado
   responsavelNode?: React.ReactNode; // nome do responsável clicável (troca de responsável); sem ele, só o texto
   nf?: React.ReactNode; // NF anexada (número e link para abrir)
+  transporte?: React.ReactNode; // Em transporte: envio, rastreio e conclusão
   separadoPor?: string | null; // quem concluiu a separação (envio)
   separadoEm?: string | null;
   checklist?: { podeMarcar: boolean }; // em produção: checklist de separação (marcar só o responsável/admin)
@@ -147,7 +148,8 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
     </div>
   );
 
-  const encerrada = ["atendida", "cancelada", "encerrada_parcial"].includes(situacao);
+  // Em transporte o material já saiu: não conta como atrasado.
+  const encerrada = ["atendida", "cancelada", "encerrada_parcial", "em_transporte"].includes(situacao);
   // O SLA mede a separação: com separado_em, compara a data da separação; sem ela, compara hoje.
   const slaAtrasado = !!s.sla_data && (separadoEm ? separadoEm.slice(0, 10) > s.sla_data : !encerrada && hojeSP() > s.sla_data);
   const prazoAtrasado = !s.prazo_indefinido && !!s.prazo && !encerrada && hojeSP() > s.prazo;
@@ -222,7 +224,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
               </address>
             )}
             {s.destinatario_documento && <p className="mt-1">CPF/CNPJ {s.destinatario_documento}</p>}
-            {rastreio && <p className="mt-1">Rastreio <strong>{rastreio}</strong></p>}
+            {rastreio && <p className="mt-1">Rastreio <a href={linkCorreios(rastreio)} target="_blank" rel="noopener noreferrer" className="font-semibold text-marinho-700 underline" onClick={(e) => e.stopPropagation()}>{rastreio}</a></p>}
             {envio && <p className="mt-1 text-xs text-slate-600">{envio}</p>}
           </Bloco>
         )}
@@ -234,6 +236,7 @@ export function PedidoCard({ s, situacao, de, para, nomeUn, dedicadoJunto, envio
           </Bloco>
         )}
         {nf && <Bloco icone="doc" titulo="NF">{nf}</Bloco>}
+        {transporte && <Bloco icone="caminhao" titulo="Transporte">{transporte}</Bloco>}
       </aside>
     </div>
   );

@@ -11,6 +11,7 @@ import { PainelEtapas, type Etapa } from "@/components/PainelEtapas";
 import { Recarregar } from "@/components/Recarregar";
 import { AceitarEmCompra, ResponsavelMenu } from "@/components/ResponsavelSelect";
 import { AbrirNf, ConcluirEnvio } from "@/components/ConcluirEnvio";
+import { ConcluirTransporte } from "@/components/ConcluirTransporte";
 import { LinkDeclaracao } from "@/components/LinkDeclaracao";
 import { ConfirmarRetirada, DefinirDestino, EncerrarParcial, VoltarEtapa } from "@/components/EtapaAcoes";
 import { AvisoEtapa } from "@/components/AvisoEtapa";
@@ -18,7 +19,9 @@ import { CaixaNfSolicitada, SeloNfSolicitada } from "@/components/NfSolicitada";
 import { FiltroResponsavel } from "@/components/FiltroResponsavel";
 import { NovaSolicitacao, type SaldoLivre } from "@/components/SolicitacaoForm";
 import type { DedicadoNoLocal } from "@/components/TransferenciaForm";
-import { ehAgendamento, hojeSP, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
+import { ehAgendamento, hojeSP, linkCorreios, SELECT_PEDIDO, nomeItem, nomeUnidade, type AcoesPedido, type Pedido } from "@/lib/types";
+
+const dataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(",", "");
 
 export const dynamic = "force-dynamic";
 
@@ -50,16 +53,16 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   // As ações (solicitacao_acoes) usam os mesmos filtros, para vir junto, sem esperar a lista de ids.
   const TIPOS_TELA = ["envio_dispositivo", "separacao_retirada", "separacao", "enviar_cliente", "enviar_dedicado", "retirar_dedicado"];
   const ULTIMAS = 30;
-  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos,pode_definir_destino,origem_separacao,itens_sem_estoque,obs_estoque,obs_estoque_por_nome,obs_estoque_em,pode_editar_obs_estoque,pode_editar,pode_trocar_equivalente,itens_trocados";
+  const COLS_ACOES = "id,situacao,pode_aceitar,pode_atender,pode_cancelar,em_compra,itens_faltando,responsavel_id,responsavel_nome,finalizado_por_nome,cancelado_por_nome,codigo_rastreio,sou_responsavel,pode_trocar_responsavel,pode_concluir_separacao,pode_concluir_envio,nf_numero,nf_arquivo,nf_anexada_por_nome,nf_anexada_em,separado_por_nome,separado_em,itens_separados,itens_total,pode_confirmar_retirada,pode_voltar,nf_solicitada,nf_solicitada_por_nome,nf_solicitada_em,pode_marcar_nf_solicitada,pode_concluir_parcial,pode_retomar_restante,parcial,itens_atendidos,pode_definir_destino,origem_separacao,itens_sem_estoque,obs_estoque,obs_estoque_por_nome,obs_estoque_em,pode_editar_obs_estoque,pode_editar,pode_trocar_equivalente,itens_trocados,pode_concluir_transporte,enviado_transporte_por_nome,transporte_concluido_por_nome";
   const solic = () => sb.from("solicitacao").select(SELECT_PEDIDO).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const acoesQ = () => sb.from("solicitacao_acoes").select(COLS_ACOES).in("tipo", TIPOS_TELA).order("id", { ascending: false });
   const [{ todos }, cat, pAtivas, pConcl, pCanc, aAtivas, aConcl, aCanc, ded, tecnicos, elegiveis, saldoLivre] = await Promise.all([
     getLocais(usuario), getCatalogo(),
-    solic().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
-    solic().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
+    solic().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "em_transporte", "aguardando_retirada", "encerrada_parcial"]),
+    solic().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,em_transporte,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
     solic().eq("status", "cancelada").limit(ULTIMAS),
-    acoesQ().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "aguardando_retirada", "encerrada_parcial"]),
-    acoesQ().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
+    acoesQ().in("status", ["aberta", "em_producao", "separado", "aguardando_nf", "em_transporte", "aguardando_retirada", "encerrada_parcial"]),
+    acoesQ().not("status", "in", "(aberta,em_producao,separado,aguardando_nf,em_transporte,aguardando_retirada,encerrada_parcial,cancelada)").limit(ULTIMAS),
     acoesQ().eq("status", "cancelada").limit(ULTIMAS),
     sb.from("dedicados_posicao").select("unidade_id,local_id,produto_id,condicao,quantidade").eq("situacao", "em_local"),
     getTecnicos(),
@@ -69,7 +72,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   const erroCarga = [pAtivas, pConcl, pCanc, aAtivas].find((r) => r.error)?.error?.message;
   const pedidos = [pAtivas, pConcl, pCanc].flatMap((r) => (r.data ?? []) as unknown as Pedido[]);
   const acao = new Map([aAtivas, aConcl, aCanc].flatMap((r) => (r.data ?? []) as unknown as AcoesPedido[]).map((a) => [a.id, a]));
-  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "aguardando_retirada"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
+  const minhas = pedidos.filter((s) => acao.get(s.id)?.responsavel_id === usuario.id && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "em_transporte", "aguardando_retirada"].includes(acao.get(s.id)?.situacao ?? s.status)).length;
   const dedicados = (ded.data ?? []) as DedicadoNoLocal[];
   const prod = new Map(cat.produtos.map((p) => [p.id, p]));
   const nomeUn = new Map(cat.todasUnidades.map((u) => [u.id, nomeUnidade(u)]));
@@ -92,6 +95,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
     { id: "em_producao", titulo: "Em produção", sit: ["em_producao"] },
     { id: "separados", titulo: "Separados", sit: ["separado"] },
     { id: "aguardando_nf", titulo: "Aguardando NF", sit: ["aguardando_nf"] },
+    { id: "em_transporte", titulo: "Em transporte", sit: ["em_transporte"] },
     { id: "aguardando_retirada", titulo: "Aguardando retirada", sit: ["aguardando_retirada"] },
     { id: "encerradas_parcialmente", titulo: "Encerradas parcialmente", sit: ["encerrada_parcial"] },
     { id: "concluidas", titulo: "Concluídas", sit: ["atendida", "em_transito", "recebido"], final: true },
@@ -99,7 +103,7 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
   ];
 
   const elegiveisTodos = (elegiveis.data ?? []) as { id: string; nome: string; perfil: string }[];
-  // Em Aguardando NF o responsável é o líder de estoque: a troca só lista os líderes.
+  // Em Aguardando NF e Em transporte o responsável é o líder de estoque: a troca só lista os líderes.
   const lideres = elegiveisTodos.filter((u) => u.perfil === "lider_estoque");
   const card = (s: Pedido) => {
           const a = acao.get(s.id);
@@ -111,8 +115,16 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
           // Só o responsável encerra (sem responsável, quem encerra assume). Os outros veem o aviso e o Assumir.
           const envioDisp = s.tipo === "envio_dispositivo";
           const outroResponsavel = sit === "em_producao" && !a?.pode_atender && !a?.pode_concluir_separacao && !!a?.responsavel_id && !sou && !!a?.pode_trocar_responsavel;
-          // Declaração de conteúdo: envio em aguardando NF ou concluído.
-          const dc = envioDisp && (sit === "aguardando_nf" || sit === "atendida");
+          // Declaração de conteúdo: envio em aguardando NF, em transporte ou concluído.
+          const dc = envioDisp && (sit === "aguardando_nf" || sit === "em_transporte" || sit === "atendida");
+          // Transporte: depois do Concluir envio (data, rastreio com link dos Correios e a conclusão).
+          const rastreioT = s.transporte_rastreio || a?.codigo_rastreio;
+          const transporte = envioDisp && s.enviado_transporte_em ? <>
+            <p>Enviado em <strong>{dataHora(s.enviado_transporte_em)}</strong>{a?.enviado_transporte_por_nome && ` por ${a.enviado_transporte_por_nome}`}</p>
+            {rastreioT && rastreioT !== a?.codigo_rastreio && <p>Rastreio <a href={linkCorreios(rastreioT)} target="_blank" rel="noopener noreferrer" className="font-semibold text-marinho-700 underline">{rastreioT}</a> <span className="text-xs text-slate-500">(Correios)</span></p>}
+            {sit === "em_transporte" && s.transporte_parcial && <p className="text-xs text-orange-800">Envio parcial: ao concluir vai para Encerradas parcialmente</p>}
+            {s.transporte_concluido_em && <p className="text-xs text-emerald-800">Transporte concluído em {dataHora(s.transporte_concluido_em)}{a?.transporte_concluido_por_nome && ` por ${a.transporte_concluido_por_nome}`}{s.transporte_observacao && ` · ${s.transporte_observacao}`}</p>}
+          </> : undefined;
           // Checklist de separação: em produção; marca o responsável (ou o admin).
           // As linhas já entregues (atendido, de uma entrega parcial anterior) ficam fora da conta.
           const totGeral = a?.itens_total ?? s.solicitacao_item.length;
@@ -134,10 +146,11 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
                 {a?.nf_arquivo ? <><AbrirNf caminho={a.nf_arquivo} numero={a.nf_numero} />{a.nf_anexada_por_nome && <p className="text-xs text-slate-600">anexada por {a.nf_anexada_por_nome}</p>}</> : a?.nf_numero ? <strong>NF {a.nf_numero}</strong> : null}
                 {sit === "aguardando_nf" && <CaixaNfSolicitada id={s.id} valor={!!a?.nf_solicitada} por={a?.nf_solicitada_por_nome} em={a?.nf_solicitada_em} podeMarcar={!!a?.pode_marcar_nf_solicitada} />}
               </> : undefined}
+              transporte={transporte}
               checklist={sit === "em_producao" ? { podeMarcar: sou || usuario.perfil === "admin" } : undefined}
               acaoCard={sit === "aguardando_nf" ? <>{<SeloNfSolicitada id={s.id} valor={!!a?.nf_solicitada} em={a?.nf_solicitada_em} podeMarcar={!!a?.pode_marcar_nf_solicitada} />}{dc && <LinkDeclaracao id={s.id} icone />}</> : undefined}
               responsavelNode={<ResponsavelMenu id={s.id} nome={a?.responsavel_nome ?? null} atual={a?.responsavel_id ?? null} eu={usuario.id} souEu={sou}
-                podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "aguardando_retirada"].includes(sit)} usuarios={sit === "aguardando_nf" ? lideres : elegiveisTodos} />}
+                podeTrocar={!!a?.pode_trocar_responsavel && ["aberta", "em_compra", "em_producao", "separado", "aguardando_nf", "em_transporte", "aguardando_retirada"].includes(sit)} usuarios={sit === "aguardando_nf" || sit === "em_transporte" ? lideres : elegiveisTodos} />}
               de={retirar ? cliente : s.origem_id ? nomeLocal.get(s.origem_id) ?? "?" : "?"}
               para={retirar ? (s.destino_id ? nomeLocal.get(s.destino_id) ?? "?" : "?") : s.tipo === "separacao_retirada" ? `retirada para ${cliente}` : cliente}>
               {a?.pode_editar && <a href={`/solicitacoes/${s.id}/editar`} className="btn-sec">Editar</a>}
@@ -152,6 +165,8 @@ export default async function Solicitacoes({ searchParams }: { searchParams: { q
               {sit === "separado" && !a?.pode_definir_destino && <span className="text-xs text-slate-600">Aguardando o agendamento definir o destino</span>}
               {a?.pode_concluir_envio && <ConcluirEnvio id={s.id} enderecoIndefinido={!!s.endereco_indefinido} />}
               {sit === "aguardando_nf" && !a?.pode_concluir_envio && <span className="text-xs text-slate-600">Aguardando NF: só o líder de estoque ou o administrador conclui</span>}
+              {a?.pode_concluir_transporte && <ConcluirTransporte id={s.id} parcial={!!s.transporte_parcial || s.status_apos_transporte === "encerrada_parcial"} />}
+              {sit === "em_transporte" && !a?.pode_concluir_transporte && <span className="text-xs text-slate-600">Em transporte: só o líder de estoque ou o administrador conclui</span>}
               {a?.pode_confirmar_retirada && <ConfirmarRetirada id={s.id} tecnicos={tecnicos.filter((t) => t.ativo)} tecnicoId={s.retirada_tecnico_id ?? null} tecnicoNome={s.retirada_tecnico_nome ?? null} />}
               {sit === "aguardando_retirada" && !a?.pode_confirmar_retirada && <span className="text-xs text-slate-600">Aguardando retirada: só o líder de estoque ou o administrador confirma</span>}
               {a?.pode_atender && !envioDisp && s.tipo !== "separacao_retirada" && s.tipo !== "separacao" && <AtenderSolicitacao id={s.id} tipo={retirar ? "chegada" : s.tipo === "separacao_retirada" ? "retirada" : "cliente"} modulos={modulos} tecnicos={tecnicos.filter((t) => t.ativo)} envioDispositivo={s.tipo === "envio_dispositivo"} enderecoIndefinido={!!s.endereco_indefinido} bloqueado={s.tipo === "separacao_retirada" ? faltaMarcar : undefined} />}

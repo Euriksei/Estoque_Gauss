@@ -50,7 +50,8 @@ declare
     'public.produto_solicitado_nome(public.solicitacao_item)', 'public.trocado_por_nome(public.solicitacao_item)',
     'public.tem_equivalente(public.solicitacao_item)', 'public.fn_pode_trocar_equivalente(public.solicitacao)',
     'public.equivalentes_item(bigint)', 'public.trocar_item_equivalente(bigint,integer,integer,text,jsonb,boolean)',
-    'public.fn_kit_produto(integer,jsonb)', 'public.fn_kit_escolhas_linhas(bigint,integer)', 'public.fn_livre_local(integer,integer,text)'];
+    'public.fn_kit_produto(integer,jsonb)', 'public.fn_kit_escolhas_linhas(bigint,integer)', 'public.fn_livre_local(integer,integer,text)',
+    'public.concluir_transporte(bigint,text)'];
 begin
   if to_regprocedure('public.criar_pedido_transferencia(jsonb)') is null then
     lista := lista || 'public.criar_transferencia(jsonb)'::text;
