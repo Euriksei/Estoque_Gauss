@@ -26,7 +26,7 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
   const cep = useCep((novo, anterior) => setEnd((v) => mesclarEnvio(v, novo, anterior)));
   // O que ainda falta para concluir (o botão fica desabilitado e a dica aparece ao lado).
   const faltaEnd = enderecoIndefinido && (["envio_remetente", "envio_cep", "envio_rua", "envio_numero", "envio_cidade", "envio_uf"] as const).some((k) => !(end[k] ?? "").trim());
-  const falta = !arquivo ? "Anexe a NF para concluir" : !numero.trim() ? "Informe o número da NF" : !rastreio.trim() ? "Informe o código de rastreio" : faltaEnd ? "Preencha o endereço de entrega" : "";
+  const falta = !rastreio.trim() ? "Informe o código de rastreio" : faltaEnd ? "Preencha o endereço de entrega" : "";
 
   function escolher(f: File | undefined | null) {
     if (!f) return;
@@ -38,22 +38,24 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
   async function concluir(e: React.FormEvent) {
     e.preventDefault();
     if (etapa) return;
-    if (!arquivo) return setErro("Anexe a NF (PDF ou imagem, até 10 MB).");
-    if (!numero.trim()) return setErro("Informe o número da NF.");
     if (!rastreio.trim()) return setErro("Informe o código de rastreio.");
     if (falta) return setErro(falta);
-    setErro(""); setEtapa("enviando");
-    const nomeSeguro = arquivo.name.normalize("NFD").replace(/[^\w.-]+/g, "_");
-    const caminho = `solicitacao/${id}/${Date.now()}_${nomeSeguro}`;
-    try {
-      const up = await supabaseBrowser().storage.from(BUCKET).upload(caminho, arquivo, { contentType: arquivo.type, upsert: false });
-      if (up.error) { setEtapa(""); return setErro(`Não foi possível enviar o arquivo: ${up.error.message}`); }
-    } catch {
-      setEtapa(""); return setErro("Sem conexão com o servidor. Confira a internet e tente de novo.");
+    setErro("");
+    let caminho: string | null = null;
+    if (arquivo) {
+      setEtapa("enviando");
+      const nomeSeguro = arquivo.name.normalize("NFD").replace(/[^\w.-]+/g, "_");
+      caminho = `solicitacao/${id}/${Date.now()}_${nomeSeguro}`;
+      try {
+        const up = await supabaseBrowser().storage.from(BUCKET).upload(caminho, arquivo, { contentType: arquivo.type, upsert: false });
+        if (up.error) { setEtapa(""); return setErro(`Não foi possível enviar o arquivo: ${up.error.message}`); }
+      } catch {
+        setEtapa(""); return setErro("Sem conexão com o servidor. Confira a internet e tente de novo.");
+      }
     }
     setEtapa("concluindo");
     const { error } = await rpcSeguro("concluir_envio", {
-      p_solicitacao: id, p_nf_numero: numero.trim(), p_nf_arquivo: caminho, p_rastreio: rastreio.trim(),
+      p_solicitacao: id, p_nf_numero: numero.trim() || null, p_nf_arquivo: caminho, p_rastreio: rastreio.trim(),
       p_endereco: enderecoIndefinido ? end : null,
     });
     setEtapa("");
@@ -75,12 +77,12 @@ export function ConcluirEnvio({ id, enderecoIndefinido }: { id: number; endereco
         className={`flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-5 text-center ${arrastando ? "border-marinho-700 bg-slate-50" : "border-slate-300"}`}>
         {arquivo
           ? <p><strong>{arquivo.name}</strong> <span className="text-slate-500">({tamanho(arquivo.size)})</span></p>
-          : <p className="text-slate-600">Arraste a NF aqui (PDF ou imagem, até 10 MB)</p>}
+          : <p className="text-slate-600">Arraste a NF aqui (opcional por enquanto · PDF ou imagem, até 10 MB)</p>}
         <button type="button" className="btn-sec" onClick={() => input.current?.click()}>{arquivo ? "Trocar arquivo" : "Escolher arquivo"}</button>
         <input ref={input} type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => escolher(e.target.files?.[0])} />
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label>Número da NF<input className="campo mt-1" value={numero} onChange={(e) => setNumero(e.target.value)} /></label>
+        <label>Número da NF (opcional)<input className="campo mt-1" value={numero} onChange={(e) => setNumero(e.target.value)} /></label>
         <label>Código de rastreio<input className="campo mt-1" value={rastreio} onChange={(e) => setRastreio(e.target.value)} /></label>
       </div>
       {enderecoIndefinido && (

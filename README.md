@@ -298,6 +298,7 @@ Atualizado a cada sessão de trabalho. Marque `[x]` quando concluir e anote a da
 - [x] Contagem de 10/12/2026 (`supabase/atualizar_contagem_2026_12_10.sql`, rodado no Supabase em 2026-12-10): zera todos os saldos (livre, dedicados, carros de técnico, SBC) e põe o livre de Nova Lima igual à contagem (Leitores RFID com 500 fictícios), por AJUSTE "Contagem 10/12/2026" sem apagar o histórico — 2026-12-10
 - [x] Chicote FMC130 e FMC150 unificados em "Chicote FMC130 / FMC150" (`supabase/atualizar_chicote_fmc130_150.sql`, rodado no Supabase em 2026-12-10): kits, saldo (AJUSTE), solicitações não atendidas passam para o unificado; o FMC130 fica inativo, histórico intacto — 2026-12-10
 - [x] Ajustes 20: etapa "Em transporte" depois de Aguardando NF (só Envio; debita ao concluir o envio; só admin e líder de estoque concluem o transporte, com observação; rastreio com link dos Correios), v1.19.0, rodado no Supabase — 2026-12-10
+- [x] Ajustes 21: NF opcional por enquanto no "Enviar para transporte" (rastreio continua obrigatório), v1.19.1, rodado no Supabase — 2026-12-11
 
 ### A fazer
 
